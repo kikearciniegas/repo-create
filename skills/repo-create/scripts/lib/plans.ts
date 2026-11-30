@@ -62,7 +62,7 @@ export function minutesOf(owner: string, isOrg: boolean, plan: Plan) {
     `at this pace ${projected} by month end` +
     (budget != null ? `; budget US$${budget}, US$${spent.toFixed(2)} spent, US$${Math.max(0, budget - spent).toFixed(2)} left before Actions stops`
       : `; no Actions budget — Actions stops at ${quota}`);
-  return { month: `${y}-${String(m).padStart(2, "0")}`, budget, line, warn,
+  return { month: `${y}-${String(m).padStart(2, "0")}`, budget, line, warn, items,
     byRepo: (name: string) => sum(items.filter((i: any) => i.repositoryName === name)) };
 }
 // Naming lifecycle (POLICY.md §1 "Names leak too"): while private and in

@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 
 export const AUDIT = join(import.meta.dir, "../skills/repo-create/scripts/audit.ts");
 export const APPLY = join(import.meta.dir, "../skills/repo-create/scripts/apply.ts");
+export const SECRETS = join(import.meta.dir, "../skills/repo-create/scripts/secrets.ts");
 
 // Hermetic: a leaked GIT_DIR (a hook, a worktree) would point every git call
 // below at the caller's repository.
@@ -78,13 +79,15 @@ export const GH_BASE: Record<string, unknown> = {
 };
 
 // The fake answers GETs (and the read-only \`gh repo list\`); any other shape is
-// refused and logged. A "<name>.err" file makes that endpoint fail with its text.
+// refused and logged. \`repos/o/<name>/…\` is served from "$GH_DIR/<name>/<key>.json" when that directory
+// exists (a fleet), and \`repo clone o/<name> <dir>\` clones "$GH_DIR/../<name>". A "<name>.err" file makes that endpoint fail with its text.
 // A write (\`api -X <M> <path> …\`) is logged to writes.log with its stdin, and
 // changes the server state only if "<name>.after.json" exists (never by itself).
 export const FAKE_GH = `#!/bin/sh
 echo "$*" >> "$GH_DIR/calls.log"
 if [ "$1" = repo ] && [ "$2" = list ]; then cat "$GH_DIR/repolist.json" 2>/dev/null || exit 1; exit 0; fi
-w=; p=$2
+if [ "$1" = repo ] && [ "$2" = clone ]; then git clone -q --no-checkout "$GH_DIR/../\${3#o/}" "$4"; exit $?; fi
+w=; p=$2; GHD="$GH_DIR"
 if [ "$1" = api ] && [ "$2" = -X ] && [ $# -ge 4 ]; then
   w=$3; p=$4; shift 4
   echo "WRITE $w $p $*" >> "$GH_DIR/writes.log"
@@ -92,6 +95,10 @@ if [ "$1" = api ] && [ "$2" = -X ] && [ $# -ge 4 ]; then
 else
   [ "$1" = api ] && [ $# -eq 2 ] || exit 9
 fi
+case "$p" in repos/o/*)
+  n=\${p#repos/o/}; n=\${n%%/*}; n=\${n%%\\?*}
+  if [ -n "$n" ] && [ "$n" != r ] && [ -d "$GH_DIR/$n" ]; then GHD="$GH_DIR/$n"; p="repos/o/r\${p#repos/o/$n}"; fi ;;
+esac
 case "$p" in
   repos/o/r) f=repo ;;
   repos/o/r/vulnerability-alerts) f=vuln ;;
@@ -107,7 +114,16 @@ case "$p" in
   repos/o/r/keys*) f=keys ;;
   repos/o/r/hooks*) f=hooks ;;
   repos/o/r/collaborators*) f=collab ;;
+  repos/o/r/environments/*/secrets*) f=envsecrets ;;
   repos/o/r/environments*) f=envs ;;
+  repos/o/r/dependabot/secrets*) f=depsecrets ;;
+  repos/o/r/actions/organization-secrets*) f=orgsecrets ;;
+  repos/o/r/actions/cache/usage) f=cacheusage ;;
+  repos/o/r/actions/caches*) f=caches ;;
+  repos/o/r/actions/artifacts*) f=artifacts ;;
+  repos/o/r/contents/*) q=\${p#*/contents/}; f="contents_$(printf %s "\${q%%\\?*}" | tr -c 'A-Za-z0-9' _)" ;;
+  orgs/o/actions/secrets*) f=orgactsecrets ;;
+  orgs/o/dependabot/secrets*) f=orgdepsecrets ;;
   repos/o/r/rules/branches/*) f=rules ;;
   orgs/o/settings/billing/budgets) f=budgets ;;
   */settings/billing/usage*) f=usage ;;
@@ -119,14 +135,14 @@ case "$p" in
   *) exit 1 ;;
 esac
 if [ -n "$w" ]; then
-  if [ -f "$GH_DIR/$f.wfail" ]; then cat "$GH_DIR/$f.wfail" >&2; exit 1; fi
-  [ -f "$GH_DIR/$f.wbreak" ] && mv "$GH_DIR/../repo/.git" "$GH_DIR/../repo/.git.gone"
-  if [ -f "$GH_DIR/$f.after.json" ]; then cp "$GH_DIR/$f.after.json" "$GH_DIR/$f.json"; rm -f "$GH_DIR/$f.err"; fi
+  if [ -f "$GHD/$f.wfail" ]; then cat "$GHD/$f.wfail" >&2; exit 1; fi
+  [ -f "$GHD/$f.wbreak" ] && mv "$GH_DIR/../repo/.git" "$GH_DIR/../repo/.git.gone"
+  if [ -f "$GHD/$f.after.json" ]; then cp "$GHD/$f.after.json" "$GHD/$f.json"; rm -f "$GHD/$f.err"; fi
   exit 0
 fi
-if [ -f "$GH_DIR/$f.err" ]; then cat "$GH_DIR/$f.err" >&2; exit 1; fi
-[ -f "$GH_DIR/$f.json" ] || exit 1
-cat "$GH_DIR/$f.json"
+if [ -f "$GHD/$f.err" ]; then cat "$GHD/$f.err" >&2; exit 1; fi
+[ -f "$GHD/$f.json" ] || exit 1
+cat "$GHD/$f.json"
 `;
 
 /** Write the fake gh's answers; `{ __err: text }` makes that endpoint fail with `text` on stderr;
@@ -224,5 +240,52 @@ export function harness(root: string) {
     const r = spawnSync("bun", [AUDIT, "--owner", "o"], { env: { ...env, PATH: `${bin}:${env.PATH}`, GH_DIR: ghDir }, encoding: "utf8" });
     return { status: r.status ?? -1, out: r.stdout + r.stderr, calls: readFileSync(join(ghDir, "calls.log"), "utf8") };
   }
-  return { audit, apply, ownerAudit };
+  /** `audit.ts --all --owner o`: one git repo per entry at <dir>/<name> (what `gh repo clone` copies) and its canned API
+   *  answers under <dir>/gh/<name>/; `owner` holds the top-level answers (repolist, org, usage, ...). TMPDIR is the fixture dir. */
+  function fleet(repos: { name: string; files?: Record<string, string | null>; gh?: Record<string, unknown> }[], owner: Record<string, unknown> = {}, extra: string[] = []): Result {
+    // The fake serves a repo named `r` from the top-level answers, so per-repo overrides would be silently ignored.
+    for (const x of repos) if (x.name === "r" && Object.keys(x.gh ?? {}).length) throw new Error("fleet(): a repo named `r` cannot carry gh overrides (the fake serves it from the owner level)");
+    owner = { repolist: repos.map((x) => ({ name: x.name, visibility: "PRIVATE", isArchived: false, defaultBranchRef: { name: "main" }, pushedAt: new Date().toISOString(), diskUsage: 100 })), ...owner };
+    const dir = join(root, `f${n++}`), ghDir = join(dir, "gh"), bin = join(dir, "bin"), tpl = join(dir, "tpl");
+    for (const d of [ghDir, bin, tpl]) mkdirSync(d, { recursive: true });
+    const genv = { ...env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+    for (const { name, files = {}, gh = {} } of repos) {
+      const repo = join(dir, name);
+      mkdirSync(repo, { recursive: true });
+      for (const [p, c] of Object.entries({ ...BASE, ...files })) {
+        if (c == null) continue;
+        mkdirSync(dirname(join(repo, p)), { recursive: true });
+        writeFileSync(join(repo, p), c);
+      }
+      const g = (...a: string[]) => {
+        const r = spawnSync("git", ["-C", repo, ...a], { env: genv, encoding: "utf8" });
+        if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+      };
+      g("init", "-q", "-b", "main", `--template=${tpl}`); g("add", "-A");
+      g("-c", "user.name=t", "-c", "user.email=1+t@users.noreply.github.com", "commit", "-qm", "fixture");
+      mkdirSync(join(ghDir, name), { recursive: true });
+      writeGh(join(ghDir, name), bin, { repo: { ...REPO, name }, ...gh });
+    }
+    writeGh(ghDir, bin, owner); // last: resets the top-level logs the Result reads
+    const r = spawnSync(process.execPath, [AUDIT, "--all", "--owner", "o", ...extra],
+      { env: { ...env, PATH: `${bin}:${env.PATH}`, GH_DIR: ghDir, TMPDIR: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }, encoding: "utf8" });
+    const read = (f: string) => readFileSync(join(ghDir, f), "utf8");
+    return { status: r.status ?? -1, out: r.stdout + r.stderr, rows: new Map(), calls: read("calls.log"), writes: read("writes.log"), path: bin };
+  }
+  /** `secrets.ts <args>` against the fake gh (answers in `gh`, tree in `files`, cwd = the tree). TMPDIR is the fixture dir. */
+  function secretsRun(args: string[], gh: Record<string, unknown | null> = {}, files: Record<string, string | null> = {}): Result {
+    const dir = join(root, `s${n++}`), repo = join(dir, "repo"), ghDir = join(dir, "gh"), bin = join(dir, "bin");
+    for (const d of [repo, ghDir, bin]) mkdirSync(d, { recursive: true });
+    for (const [p, c] of Object.entries(files)) {
+      if (c == null) continue;
+      mkdirSync(dirname(join(repo, p)), { recursive: true });
+      writeFileSync(join(repo, p), c);
+    }
+    writeGh(ghDir, bin, gh);
+    const r = spawnSync(process.execPath, [SECRETS, ...args], { cwd: repo,
+      env: { ...env, PATH: `${bin}:${env.PATH}`, GH_DIR: ghDir, TMPDIR: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }, encoding: "utf8" });
+    const read = (f: string) => readFileSync(join(ghDir, f), "utf8");
+    return { status: r.status ?? -1, out: r.stdout + r.stderr, rows: new Map(), calls: read("calls.log"), writes: read("writes.log"), path: bin };
+  }
+  return { audit, apply, ownerAudit, fleet, secretsRun };
 }
