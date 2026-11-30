@@ -45,6 +45,7 @@ export function split(items: any[], names: string[]): { reliable: boolean; why: 
   return { reliable: !why, why, byRepo: new Map([...sum].map(([k, v]) => [k, Math.round(v)])), outside: Math.round(outside) };
 }
 
+const unreadable = (pushedAt: unknown) => pushedAt == null || Number.isNaN(new Date(String(pushedAt)).getTime());
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 const first = (s: string) => s.trim().split("\n")[0] || "failed";
 
@@ -153,11 +154,12 @@ export function fleetReport(ownerArg: string): never {
   if (fail) minutes = `Actions minutes: ${fail}`;
   const now = new Date();
   const rows = repos.map((r, i) => fleetRow(audits[i], { name: r.name, vis: String(r.visibility ?? "?").toLowerCase(), archived: !!r.isArchived,
-    size: String(Math.round(Number(r.diskUsage ?? 0) / 1024)), pushed: String(r.pushedAt ?? "?").slice(0, 10), ...store[i], lfs: lfs[i],
+    size: r.diskUsage == null || !Number.isFinite(Number(r.diskUsage)) ? "FAIL: no diskUsage" : String(Math.round(Number(r.diskUsage) / 1024)),
+    pushed: unreadable(r.pushedAt) ? "FAIL: no pushedAt" : String(r.pushedAt).slice(0, 10), ...store[i], lfs: lfs[i],
     minutes: r.isArchived ? "-" : fail ? fail : !sp!.reliable ? "?" : String(sp!.byRepo.get(r.name) ?? 0) }));
   const splitNote = sp ? (sp.reliable ? (sp.outside ? `${sp.outside} min outside the listed repos (deleted or renamed?)` : "")
     : `per-repo split unreliable: ${sp.why}; the per-repo minutes show ?`) : "";
   console.log(renderFleet({ owner, isOrg: ok?.isOrg, rows, ownerRows: ok?.rows.filter((r) => OWNER_ROWS.has(r.id)) ?? [], ownerFrom: ok?.slug ?? "", minutes: warn ? `${minutes}\n\n**${warn}**` : minutes,
-    splitNote, stale: repos.filter((r) => !r.isArchived && stale(String(r.pushedAt), now)).map((r) => r.name), truncated: repos.length >= LIMIT }));
+    splitNote, stale: repos.filter((r) => !r.isArchived).flatMap((r) => unreadable(r.pushedAt) ? [`FAIL: no pushedAt ${r.name}`] : stale(String(r.pushedAt), now) ? [r.name] : []), truncated: repos.length >= LIMIT }));
   process.exit(0);
 }

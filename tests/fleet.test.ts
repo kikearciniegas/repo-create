@@ -57,8 +57,17 @@ describe("--all (fleet)", () => {
   test("CLI: unreadable repo is FAIL", () => {
     const r = fleet(pair(), { repolist: ["a", "b", "c"].map((name) => ({ name, visibility: "PRIVATE", isArchived: false, defaultBranchRef: { name: "main" } })) });
     expect(r.status).toBe(0);
-    expect(row(r, "c").join(" ")).toContain("FAIL:");
+    expect(row(r, "c")[DRIFT]).toMatch(/^FAIL: /); // the drift cell itself, not the storage cells
+    expect(row(r, "c")[2]).toMatch(/^FAIL/); // the repolist here has no diskUsage: unknown size is not 0
     expect(row(r, "a")[DRIFT]).toBe("0"); // the others are still judged
+  });
+  test("CLI: a repo without pushedAt is FAIL, not silently not-stale and not dropped", () => {
+    const r = fleet(pair(), { repolist: [{ name: "a", visibility: "PRIVATE", isArchived: false, diskUsage: 100, pushedAt: new Date().toISOString() },
+      { name: "b", visibility: "PRIVATE", isArchived: false, diskUsage: 100 }] });
+    expect(row(r, "b")[3]).toMatch(/^FAIL/);
+    expect(r.out).toContain("FAIL: no pushedAt b");
+    expect(r.out).toMatch(/stale \(no push[^\n]*FAIL: no pushedAt b/);
+    expect(row(r, "a")[3]).not.toMatch(/^FAIL/);
   });
   test("CLI: unknown cache is FAIL, not 0", () => {
     const r = fleet(pair({ cacheusage: { __err: "gh: boom (HTTP 500)" } }));
