@@ -2,6 +2,8 @@
 
 > [!NOTE]
 > Order of work: design spec §10 ([`docs/superpowers/specs/2026-11-09-repo-create-design.md`](superpowers/specs/2026-11-09-repo-create-design.md)). Plan 1's tasks, gates and measured figures: [`docs/superpowers/plans/2026-11-09-repo-create-split.md`](superpowers/plans/2026-11-09-repo-create-split.md). Plan 2's tasks, owner decisions and gates: [`docs/superpowers/plans/2026-11-10-repo-create-apply.md`](superpowers/plans/2026-11-10-repo-create-apply.md). Plan 3 is not written yet; everything about it below comes from the design spec and is OPEN.
+>
+> PR numbers and commit shas dated before 2026-11-12 refer to the repository before it was recreated with clean history; they do not resolve in this repository's PR list.
 
 ## Phases
 
@@ -68,4 +70,4 @@ The arrows into plan 2 are the order the design spec gives (§10 steps 3 and 4 a
 | OPEN-3: AGENTS.md mirrors outside any PR | resolved by direct owner-approved edits (reported) | plan 1 |
 | OPEN-4: "no gap" depends on the owner pulling the skills checkout | OPEN: not checkable from this repository | plan 1 |
 | Plan 2 OPEN-1, 2, 8, 9 and the controller's rulings on OPEN-3–7, 10 | DECIDED | plan 2, "Owner decisions (2026-11-10)" |
-| Recreate repo-create with clean history after plan 2 lands | OPEN | owner, 2026-11-11; a one-way door (POLICY "One-way doors") |
+| Recreate repo-create with clean history after plan 2 lands | DONE: recreated 2026-11-12 (`Initial commit` f178ef9) | owner, 2026-11-11; a one-way door (POLICY "One-way doors") |
