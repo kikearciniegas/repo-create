@@ -75,7 +75,8 @@ function inventory(slug: string, isOrg: boolean, branch: string | undefined): In
     return r;
   };
   get("repo secrets", "actions/secrets", "secrets", "repo", wf);
-  get("dependabot secrets", "dependabot/secrets", "secrets", "dependabot", dep);
+  // Dependabot secrets are also exposed to Dependabot-triggered workflows: judge against both file sets.
+  get("dependabot secrets", "dependabot/secrets", "secrets", "dependabot", "err" in wf ? wf : "err" in dep ? dep : [...wf, ...dep]);
   if (isOrg) {
     // Not for user repos: the endpoint answers 422 there.
     const r = list(`repos/${slug}/actions/organization-secrets`, "secrets");
@@ -93,7 +94,7 @@ function inventory(slug: string, isOrg: boolean, branch: string | undefined): In
 const first = (s: string) => s.trim().split("\n")[0] || "failed";
 const FOOTER = [
   "Names only: no value was read or printed.",
-  "used = `secrets.NAME` appears in the default branch's workflow files (Dependabot secrets: in dependabot.yml). Misses: other branches, consumers outside Actions, environment scoping.",
+  "used = `secrets.NAME` appears in the default branch's workflow files (Dependabot secrets: also in dependabot.yml). Misses: other branches, consumers outside Actions, environment scoping.",
   "unknown = a file reads secrets dynamically (`toJSON(secrets)`, `secrets[expr]`, `secrets: inherit` to a remote reusable workflow); never read as unused.",
   "Not inventoried: Codespaces secrets (0 measured; the user-level endpoint is refused with this token).",
   "1Password: every name listed must have its value in 1Password (spec §9). Owner check; not verified here.",
@@ -137,7 +138,7 @@ if (isOrg) {
     return { title: `${owner} (organization)`, items, notes };
   };
   const bad: Files = { err: unreadable.join(", ") };
-  const a = org(`orgs/${owner}/actions/secrets`, "secrets", "org", unreadable.length ? bad : allWf), d = org(`orgs/${owner}/dependabot/secrets`, "secrets", "org dependabot", unreadable.length ? bad : allDep);
+  const a = org(`orgs/${owner}/actions/secrets`, "secrets", "org", unreadable.length ? bad : allWf), d = org(`orgs/${owner}/dependabot/secrets`, "secrets", "org dependabot", unreadable.length ? bad : [...allWf, ...allDep]);
   const sec: Section = { title: a.title, items: [...a.items, ...d.items], notes: [...a.notes, ...d.notes] };
   if (unreadable.length) sec.notes.push(`workflows unreadable in: ${unreadable.join(", ")}; org secret use is unknown`);
   sections.push(sec);

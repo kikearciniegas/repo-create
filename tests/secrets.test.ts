@@ -84,6 +84,14 @@ describe("secrets.ts", () => {
     expect(r.out).toContain("FAIL: gh api repos/o/r/actions/secrets");
     expect(r.out).toContain("DEP_ONE"); // the other scopes still print
   });
+  test("CLI: a Dependabot secret read only in a workflow is used", () => {
+    const r = secretsRun(["o/r"], { ...EMPTY, depsecrets: { secrets: [sec("DEP_WF"), sec("DEP_YML"), sec("DEP_NONE")] },
+      contents__github_workflows: wfDir("x.yml"), contents__github_workflows_x_yml: b64(wf(step("secrets.dep_wf"))),
+      contents__github_dependabot_yml: b64("version: 2\nregistries:\n  r:\n    token: ${{secrets.DEP_YML}}\n") });
+    expect(lineOf(r.out, "DEP_WF")).toContain("| used |");
+    expect(lineOf(r.out, "DEP_YML")).toContain("| used |");
+    expect(lineOf(r.out, "DEP_NONE")).toContain("| unused |");
+  });
   test("CLI: no secret value or file content reaches the output (sentinel)", () => {
     const gh = { ...EMPTY,
       secrets: { secrets: [sec("NPM_TOKEN", 10, { value: "SENTINEL-1" })] },
