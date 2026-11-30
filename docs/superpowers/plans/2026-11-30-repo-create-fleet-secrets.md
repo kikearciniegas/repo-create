@@ -125,7 +125,7 @@ Neither mode writes to GitHub.
 
 ## Spec / code conflicts (owner decides)
 
-- **C1 Temp clones.** Spec §3 says these modes "never" write, but the fleet needs a local tree per repo, so it creates temp clones and deletes them. GitHub writes stay at 0. Options: accept the temp clones (the plan's default), or drop the tree-based checks from the fleet.
+- **C1 Temp clones — DECIDED (owner, 2026-11-30): accept temp clones.** Spec §3 says these modes "never" write, but the fleet needs a local tree per repo, so it creates temp clones and deletes them. The spec's "never" is read as "never writes to GitHub", and GitHub writes stay at 0.
 - **C2 The fake `gh` accepts writes.** The brief said the fake `gh` refuses writes. Measured: `api -X` writes are logged and exit 0 (`fixture.ts:88–91`). Read-only must be proven from `writes.log` + `calls.log`, never from an exit code.
 - **C3 Flag name.** Spec §3 names `--audit --all`, but `--audit` is prose routing, not an `audit.ts` flag. The CLI here is `audit.ts --all`.
 - **C4 Billing split.** Spec §7 describes the per-repo split as unreliable (2026-11-08: one row). Measured today, every row carries `repositoryName`. D5 judges reliability on every run instead of assuming either way.
@@ -263,12 +263,12 @@ Order: T0 → T1 → T2 (PR A) → T3 (PR B) → T4 (PR C).
 - Read-only is proven by the logs, not by exit codes (C2).
 
 **En disputa** (each with the check that decides it)
-- *Clone vs a contents-API tree.* Reading the tree through the API would avoid local writes. But `audit.ts:46–53` reads the tree through git, so switching would mean rewriting it, which is not surgical. Decided by: the owner's answer to C1. OPEN.
+- *Clone vs a contents-API tree.* Reading the tree through the API would avoid local writes. But `audit.ts:46–53` reads the tree through git, so switching would mean rewriting it, which is not surgical. DECIDED: clones (C1).
 - *Is `gh repo clone -- --no-checkout` enough for `--ref HEAD`?* Assumed yes: `git clone --no-checkout` still creates the local default branch. Decided by: T2 test 3 passing on a real clone in the fixture, and T4 running `audit.ts --all` live once (read-only). Not run yet.
 - *Owner rows hidden from drift.* Hiding them could hide a per-repo `plan-minutes` failure. However, although `plan-minutes` depends on the repo through `byRepo`, its fail condition reads only the owner's totals (`audit.ts:208–220`), so printing it once loses nothing. Verified by reading the code.
 
 **Recomendación**
-- Run T0–T2 now. Ask the owner about C1 before PR A merges.
+- Run T0–T2 now. Execution: subagent-driven, inside the Ralph loop (owner, 2026-11-30).
 - T4 records C3–C6 in the spec, with the owner's ruling.
 
 ## Risks
