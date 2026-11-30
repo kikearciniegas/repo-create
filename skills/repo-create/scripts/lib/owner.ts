@@ -4,6 +4,8 @@
 import { ghGet, run } from "./gh.ts";
 import { capsFor, minutesOf, PACKAGES_GB, planOf, QUOTA, randomName } from "./plans.ts";
 
+export const LIMIT = 1000; // a list this long may be cut: reported as LIMIT+, never as an exact count
+
 // ------------------------------------------------- --owner: before creating a repo
 // What the owner's plan allows a NEW repo, how many repos exist, and this
 // month's minutes. Repository slots are unlimited on every plan, so "slots
@@ -14,7 +16,6 @@ export function ownerReport(ownerArg: string): never {
   const isOrg = who.data?.type === "Organization";
   const det = isOrg ? ghGet(`orgs/${ownerArg}`) : ghGet("user");
   const d = det.ok && (isOrg || det.data?.login === ownerArg) ? det.data : undefined;
-  const LIMIT = 1000; // a list this long may be cut: reported as LIMIT+, never as an exact count
   const list = run("gh", ["repo", "list", ownerArg, "--limit", String(LIMIT), "--json", "name,visibility,isArchived,defaultBranchRef"]);
   const repos: any[] = list.ok ? JSON.parse(list.out) : [];
   let plan = planOf(d?.plan?.name), src = plan ? "GitHub" : "";

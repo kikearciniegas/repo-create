@@ -97,7 +97,7 @@ else
 fi
 case "$p" in repos/o/*)
   n=\${p#repos/o/}; n=\${n%%/*}; n=\${n%%\\?*}
-  if [ "$n" != r ] && [ -d "$GH_DIR/$n" ]; then GHD="$GH_DIR/$n"; p="repos/o/r\${p#repos/o/$n}"; fi ;;
+  if [ -n "$n" ] && [ "$n" != r ] && [ -d "$GH_DIR/$n" ]; then GHD="$GH_DIR/$n"; p="repos/o/r\${p#repos/o/$n}"; fi ;;
 esac
 case "$p" in
   repos/o/r) f=repo ;;
@@ -243,6 +243,9 @@ export function harness(root: string) {
   /** `audit.ts --all --owner o`: one git repo per entry at <dir>/<name> (what `gh repo clone` copies) and its canned API
    *  answers under <dir>/gh/<name>/; `owner` holds the top-level answers (repolist, org, usage, ...). TMPDIR is the fixture dir. */
   function fleet(repos: { name: string; files?: Record<string, string | null>; gh?: Record<string, unknown> }[], owner: Record<string, unknown> = {}, extra: string[] = []): Result {
+    // The fake serves a repo named `r` from the top-level answers, so per-repo overrides would be silently ignored.
+    for (const x of repos) if (x.name === "r" && Object.keys(x.gh ?? {}).length) throw new Error("fleet(): a repo named `r` cannot carry gh overrides (the fake serves it from the owner level)");
+    owner = { repolist: repos.map((x) => ({ name: x.name, visibility: "PRIVATE", isArchived: false, defaultBranchRef: { name: "main" }, pushedAt: new Date().toISOString(), diskUsage: 100 })), ...owner };
     const dir = join(root, `f${n++}`), ghDir = join(dir, "gh"), bin = join(dir, "bin"), tpl = join(dir, "tpl");
     for (const d of [ghDir, bin, tpl]) mkdirSync(d, { recursive: true });
     const genv = { ...env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };

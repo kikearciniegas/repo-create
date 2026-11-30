@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { Blocked, ghGet, prefetch, run, type GhRes } from "./lib/gh.ts";
 import { DEPLOYISH } from "./lib/deploy.ts";
 import { GITLEAKS as GL, NOREPLY, gates, hookDir, live, reachable } from "./lib/hooks.ts";
+import { fleetReport } from "./lib/fleet.ts";
 import { ownerReport } from "./lib/owner.ts";
 import { budgetsPath, capsFor, minutesOf, planOf, QUOTA, randomName, usagePath } from "./lib/plans.ts";
 
@@ -21,26 +22,28 @@ type Fix = { cmd: string; calls: Call[] };
 type Row = { id: string; status: Status; ev: string; fix?: string; apply?: Call[] };
 
 function usage(code: number): never {
-  console.error("usage: bun audit.ts <repo-path> [--ref <git-ref>] [--repo <owner/name>] [--strict] [--json]\n       bun audit.ts --owner <login>   # before creating a repo: plan, limits, counts, minutes");
+  console.error("usage: bun audit.ts <repo-path> [--ref <git-ref>] [--repo <owner/name>] [--strict] [--json]\n       bun audit.ts --owner <login>   # before creating a repo: plan, limits, counts, minutes\n       bun audit.ts --all [--owner <login>]   # every repo of the owner: drift, storage, minutes (read-only; temp clones)");
   process.exit(code);
 }
 const argv = process.argv.slice(2);
-let repoPath = "", ref = "origin/main", slugArg = "", strict = false, ownerArg = "", json = false;
+let repoPath = "", ref = "origin/main", slugArg = "", strict = false, ownerArg = "", json = false, all = false;
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--ref") ref = argv[++i] ?? usage(2);
   else if (a === "--repo") slugArg = argv[++i] ?? usage(2);
   else if (a === "--strict") strict = true;
   else if (a === "--json") json = true;
+  else if (a === "--all") all = true;
   else if (a === "--owner") ownerArg = argv[++i] ?? usage(2);
   else if (a === "-h" || a === "--help") usage(0);
   else if (!repoPath) repoPath = a;
   else usage(2);
 }
-if (!repoPath && !ownerArg) usage(2);
+if (all ? !!repoPath : !repoPath && !ownerArg) usage(2);
 
 const git = (...a: string[]) => run("git", ["-C", repoPath, ...a]);
 
+if (all) fleetReport(ownerArg);
 if (ownerArg) ownerReport(ownerArg);
 
 const ls = git("ls-tree", "-r", "--name-only", ref);
