@@ -1,7 +1,7 @@
 # Implementation Plan: repo-create
 
 > [!NOTE]
-> Order of work: design spec §10 ([`docs/superpowers/specs/2026-11-09-repo-create-design.md`](superpowers/specs/2026-11-09-repo-create-design.md)). Plan 1's tasks, gates and measured figures: [`docs/superpowers/plans/2026-11-09-repo-create-split.md`](superpowers/plans/2026-11-09-repo-create-split.md). Plan 2's tasks, owner decisions and gates: [`docs/superpowers/plans/2026-11-10-repo-create-apply.md`](superpowers/plans/2026-11-10-repo-create-apply.md). Plan 3 is not written yet; everything about it below comes from the design spec and is OPEN.
+> Order of work: design spec §10 ([`docs/superpowers/specs/2026-11-09-repo-create-design.md`](superpowers/specs/2026-11-09-repo-create-design.md)). Plan 1's tasks, gates and measured figures: [`docs/superpowers/plans/2026-11-09-repo-create-split.md`](superpowers/plans/2026-11-09-repo-create-split.md). Plan 2's tasks, owner decisions and gates: [`docs/superpowers/plans/2026-11-10-repo-create-apply.md`](superpowers/plans/2026-11-10-repo-create-apply.md). Plan 3a (fleet and secrets): [`docs/superpowers/plans/2026-11-30-repo-create-fleet-secrets.md`](superpowers/plans/2026-11-30-repo-create-fleet-secrets.md). Plans 3b and 3c are not written yet; everything about them below comes from the design spec and is OPEN.
 >
 > PR numbers and commit shas dated before 2026-11-12 refer to the repository before it was recreated with clean history; they do not resolve in this repository's PR list.
 
@@ -16,7 +16,9 @@ flowchart LR
   P2 --> P2c["Plan 2, T7: SKILL prose<br/>DONE"]
   P2c --> P2r["Plan 2, T8: rehearsal<br/>DONE"]
   W --> P2
-  P2r --> P3["Plan 3: --audit --all, --cleanup, --secrets,<br/>--launch, --transfer, --archive<br/>OPEN"]
+  P2r --> P3a["Plan 3a: audit.ts --all, secrets.ts<br/>IN PROGRESS"]
+  P3a --> P3b["Plan 3b: --cleanup, --archive<br/>OPEN"]
+  P3b --> P3c["Plan 3c: --launch, --transfer, council review<br/>OPEN"]
 ```
 
 The arrows into plan 2 are the order the design spec gives (§10 steps 3 and 4 after steps 1, 2 and 5); plan 2's gates are in its plan file.
@@ -36,7 +38,9 @@ The arrows into plan 2 are the order the design spec gives (§10 steps 3 and 4 a
 | 2 | Hook misses: attached flags, field-first, `gh secret set`, deploy-key add, unarchive, quoted values | DONE | same | PR #7 merged, 55193f9 |
 | 2 | Plan 2, T7 (PR C): SKILL.md journeys, POLICY "Run first", README, app-flow, this table | DONE | `grep -c AskUserQuestion SKILL.md` ≥ 3; render-docs `--check` exit 0; no new line shared with ci-flow's POLICY | PR #9 merged, c39cabb |
 | 2 | Plan 2, T8: rehearsal on a throwaway private repo, then delete it | DONE | the owner in the session; the create, the approval and the delete each confirmed | 2026-11-12, a private repo on the Free personal account, from an empty folder with one `package.json`. Create read back PRIVATE; starter + local setup; first push verified by sha; a fake-secret commit blocked. Proposal 24 rows; owner approved `merge-hygiene`, `actions-policy`, `log-retention`; read-back all pass, matched by direct `gh api` GETs; no stale read-after-write seen. Audit 12 pass / 4 fail → 16 pass / 0 fail, 8 n.a. Repo deleted, GET 404. Findings fixed: the gitleaks detector misread the global hook (PR #10, aa993bc); the global hook skipped renames, so a rename adding a secret passed (claude-config #9, 3b38015). Open: `local-setup.ts` prints Synology Drive exclusions for a path outside Synology Drive |
-| 3 | Plan 3: modes `--audit --all`, `--cleanup`, `--secrets`, `--launch`, `--transfer`, `--archive` | OPEN | TBD: plan 3 not written | design spec §3 |
+| 3a | Plan 3a: `audit.ts --all` (fleet report) and `secrets.ts` (names-only inventory) | IN PROGRESS | `bun test tests/` green; CI green; owner merges the three stacked PRs; `tests/accept-3a.sh` prints ACCEPTANCE OK | PR A (T0–T2) head d8e6946; PR B (T3) head afedb80; PR C (this docs change) open. Nothing merged yet: after the owner merges, one follow-up line flips this to DONE with the merge shas. Plan: [`docs/superpowers/plans/2026-11-30-repo-create-fleet-secrets.md`](superpowers/plans/2026-11-30-repo-create-fleet-secrets.md) |
+| 3b | Plan 3b: `--cleanup`, `--archive` | OPEN | TBD: plan 3b not written | design spec §3 |
+| 3c | Plan 3c: `--launch`, `--transfer`, council review | OPEN | TBD: plan 3c not written | design spec §3 |
 
 ## Dependencies
 
