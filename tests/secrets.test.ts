@@ -92,6 +92,12 @@ describe("secrets.ts", () => {
     expect(lineOf(r.out, "DEP_YML")).toContain("| used |");
     expect(lineOf(r.out, "DEP_NONE")).toContain("| unused |");
   });
+  test("CLI: a Dependabot secret read only in dependabot.yaml is used", () => {
+    const r = secretsRun(["o/r"], { ...EMPTY, depsecrets: { secrets: [sec("DEP_YAML"), sec("DEP_NONE")] },
+      contents__github_dependabot_yaml: b64("version: 2\nregistries:\n  r:\n    token: ${{secrets.DEP_YAML}}\n") });
+    expect(lineOf(r.out, "DEP_YAML")).toContain("| used |");
+    expect(lineOf(r.out, "DEP_NONE")).toContain("| unused |");
+  });
   test("CLI: no secret value or file content reaches the output (sentinel)", () => {
     const gh = { ...EMPTY,
       secrets: { secrets: [sec("NPM_TOKEN", 10, { value: "SENTINEL-1" })] },

@@ -59,7 +59,14 @@ function workflows(slug: string, q: string): Files {
   }
   return out;
 }
-const dependabot = (slug: string, q: string): Files => { const f = file(slug, ".github/dependabot.yml", q); return !f ? [] : "err" in f ? f : [{ path: ".github/dependabot.yml", text: f.text }]; };
+/** GitHub accepts .github/dependabot.yml or .yaml: .yaml is tried only when .yml is a 404. */
+const dependabot = (slug: string, q: string): Files => {
+  for (const n of ["yml", "yaml"]) {
+    const f = file(slug, `.github/dependabot.${n}`, q);
+    if (f) return "err" in f ? f : [{ path: `.github/dependabot.${n}`, text: f.text }];
+  }
+  return [];
+};
 /** The verdict of one name against a file set that may itself be unreadable. */
 const verdict = (name: string, f: Files) => "err" in f ? "unknown (files unreadable)" : judge(name, refs(f));
 
@@ -87,7 +94,7 @@ function inventory(slug: string, isOrg: boolean, branch: string | undefined): In
   if (!envs.ok) notes.push(`environments: ${msgOf(envs)}`);
   else for (const e of envs.items) get(`environment ${e.name} secrets`, `environments/${encodeURIComponent(e.name)}/secrets`, "secrets", `environment ${e.name}`, wf);
   if ("err" in wf) notes.push(`workflows unreadable, so every used/unused is unknown: FAIL: ${wf.err}`);
-  if ("err" in dep) notes.push(`dependabot.yml unreadable, so Dependabot used/unused is unknown: FAIL: ${dep.err}`);
+  if ("err" in dep) notes.push(`dependabot file unreadable, so Dependabot used/unused is unknown: FAIL: ${dep.err}`);
   return { section: { title: slug, items, notes }, wf, dep };
 }
 
