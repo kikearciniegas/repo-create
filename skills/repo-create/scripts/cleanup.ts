@@ -6,7 +6,7 @@
 // Exit 0 = a listing was printed; 2 = nothing written (usage, refusal, unreadable repo).
 import { spawnSync } from "node:child_process";
 import { ghGet } from "./lib/gh.ts";
-import { candidates, delArgv, envUse, KINDS, noPr, others, parseKey, readback, refuse, secretKey, unreadable, type Cand, type Kind, type Src } from "./lib/delete.ts";
+import { candidates, delArgv, envUse, KINDS, noPr, others, parseKey, readback, refuse, secretKey, unreadable, unusedEnvs, type Cand, type Kind, type Src } from "./lib/delete.ts";
 import { inventory, list, msgOf } from "./lib/inventory.ts";
 
 const usage = (code: number): never => {
@@ -59,15 +59,25 @@ for (const n of noPr(input)) {
   const d = r.ok ? r.data?.commit?.commit?.committer?.date : undefined;
   dates[n] = typeof d === "string" ? d : undefined;
 }
-const live: Cand[] = candidates({ ...input, dates });
-const rest = others({ ...input, dates });
+// one read per environment no workflow names (D5 deploy guard): its newest deployment; null = none, undefined = unknown
+const deploys: Record<string, string | null | undefined> = {};
+for (const n of unusedEnvs(input)) {
+  const r = ghGet(`repos/${slug}/deployments?environment=${encodeURIComponent(n)}&per_page=1`);
+  const d = r.ok && Array.isArray(r.data) ? (r.data.length ? r.data[0]?.created_at : null) : undefined;
+  deploys[n] = d === null || typeof d === "string" ? d : undefined;
+}
+const live: Cand[] = candidates({ ...input, dates, deploys });
+const rest = others({ ...input, dates, deploys });
 
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 if (named.length || all.length) {
   const why = refuse(named, live, all, unreadable(input));
   if (why) { console.error(`refused, nothing written: ${why}`); process.exit(2); }
-  // From here on something may be written: every outcome exits 0 or 1, never 2.
   const todo = [...new Set([...named, ...all.flatMap(([k]) => live.filter((c) => c.kind === k).map((c) => c.key))])];
+  // every argv is built before the first write: a malformed key or id throws here, with nothing written
+  const argvs = new Map<string, string[]>();
+  try { for (const k of todo) argvs.set(k, delArgv(slug, k)); } catch (e) { console.error(`refused, nothing written: ${(e as Error).message}`); process.exit(2); }
+  // From here on something may be written: every outcome exits 0 or 1, never 2.
   /** D9: the keys of one kind still listed on a fresh, fully paged read, or why it could not be read. */
   const present = (kind: Kind): Set<string> | { err: string } => {
     if (kind === "secret") {
@@ -89,7 +99,7 @@ if (named.length || all.length) {
     let failed = "";
     while (left.length && parseKey(left[0])!.kind === kind) {
       const key = left.shift()!;
-      const r = spawnSync("gh", delArgv(slug, key), { encoding: "utf8" });
+      const r = spawnSync("gh", argvs.get(key)!,{ encoding: "utf8" });
       if (r.status !== 0) { failed = `| ${cell(key)} | FAILED: ${cell((r.stderr || String(r.error ?? "failed")).trim().split("\n")[0])} |`; break; }
       written.push(key);
     }

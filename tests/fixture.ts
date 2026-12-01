@@ -117,6 +117,7 @@ case "$p" in
   repos/o/r/private-vulnerability-reporting) f=pvr ;;
   repos/o/r/keys*) f=keys ;;
   repos/o/r/hooks*) f=hooks ;;
+  repos/o/r/deployments*) f=deployments ;;
   repos/o/r/collaborators*) f=collab ;;
   repos/o/r/environments/*/secrets*) f=envsecrets ;;
   repos/o/r/environments*) f=envs ;;

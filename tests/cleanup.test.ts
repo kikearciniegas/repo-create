@@ -21,7 +21,7 @@ const SHA = "a".repeat(40), OTHER = "b".repeat(40);
 /** Everything cleanup reads, all empty: a test overrides what it exercises. */
 const EMPTY = {
   branches: [], pulls: [], caches: { total_count: 0, actions_caches: [] }, artifacts: { total_count: 0, artifacts: [] },
-  keys: [], envs: { total_count: 0, environments: [] }, envsecrets: { total_count: 0, secrets: [] },
+  keys: [], deployments: [], envs: { total_count: 0, environments: [] }, envsecrets: { total_count: 0, secrets: [] },
   secrets: { total_count: 0, secrets: [] }, depsecrets: { total_count: 0, secrets: [] }, orgsecrets: { total_count: 0, secrets: [] },
   contents__github_workflows: [], contents__github_dependabot_yml: NOT_FOUND, contents__github_dependabot_yaml: NOT_FOUND,
 };
@@ -111,6 +111,33 @@ describe("cleanup.ts", () => {
     expect(keysOf(cleanupRun(["o/r"], { ...base, ...wfWith("    environment: ${{ matrix.e }}\n") }).out)).not.toContain("env:Preview");
     // and an environment a workflow names is used, whatever its case
     expect(keysOf(cleanupRun(["o/r"], { ...base, ...wfWith("    environment: preview\n") }).out)).not.toContain("env:Preview");
+  });
+
+  test("CLI: D5 deploy guard: an unnamed environment with a recent deployment is review, an old one a candidate, an unreadable read unknown", () => {
+    const base = { ...EMPTY, envs: { total_count: 1, environments: [{ name: "a/b" }] }, ...wfWith("") };
+    const dep = (days: number) => [{ id: 1, created_at: ago(days) }];
+    const rows = (out: string) => out.split("Listed, never candidates")[1] ?? "";
+    // (a) 1 month old: review, never a candidate, delete refused
+    const a = cleanupRun(["o/r"], { ...base, deployments: dep(30) });
+    expect(keysOf(a.out)).not.toContain("env:a/b");
+    expect(rows(a.out)).toMatch(/env:a\/b \| review/);
+    const ad = cleanupRun(["o/r", "--delete", "env:a/b"], { ...base, deployments: dep(30) });
+    expect(ad.status).toBe(2);
+    expect(ad.writes).toBe("");
+    // (b) 8 months old, and none at all: candidate
+    expect(keysOf(cleanupRun(["o/r"], { ...base, deployments: dep(240) }).out)).toContain("env:a/b");
+    expect(keysOf(cleanupRun(["o/r"], { ...base, deployments: [] }).out)).toContain("env:a/b");
+    // (c) unreadable, or an unparseable date: unknown, refused
+    for (const deployments of [{ __err: "gh: Server Error (HTTP 500)" }, [{ id: 1, created_at: "soon" }]]) {
+      const c = cleanupRun(["o/r"], { ...base, deployments });
+      expect(keysOf(c.out)).not.toContain("env:a/b");
+      expect(rows(c.out)).toMatch(/env:a\/b \| unknown/);
+      const cd = cleanupRun(["o/r", "--delete", "env:a/b"], { ...base, deployments });
+      expect(cd.status).toBe(2);
+      expect(cd.writes).toBe("");
+    }
+    // the deployments read names the environment whole-URL-encoded, newest first
+    expect(a.calls).toContain("api repos/o/r/deployments?environment=a%2Fb&per_page=1");
   });
 
   test("CLI: an unreadable list is a FAIL line, never a candidate", () => {

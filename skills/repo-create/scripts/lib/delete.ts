@@ -18,6 +18,8 @@ export type Input = {
   secrets: Src<Item>; wf: Files;
   /** last-commit date of a PR-less branch (see `noPr`); absent or unreadable = unknown */
   dates?: Record<string, string | undefined>;
+  /** newest deployment date per environment of `unusedEnvs`: null = none; absent or unreadable = unknown */
+  deploys?: Record<string, string | null | undefined>;
 };
 /** A listed item that is NOT a candidate and can never be deleted: `review` (a human decides) or `unknown` (could not be judged). */
 export type Row = { key: string; kind: Kind; state: "review" | "unknown"; ev: string };
@@ -69,6 +71,20 @@ export function noPr(i: Input): string[] {
   return i.branches.filter((b) => b?.name && b.name !== i.defaultBranch && b.protected === false && !i.pulls.some((p: any) => p?.head?.ref === b.name)).map((b) => String(b.name));
 }
 
+/** Environments no workflow names (D5): the ones whose newest deployment decides. */
+export function unusedEnvs(i: Input): string[] {
+  const use = envUse(i.wf);
+  if (!ok(i.envs) || !("names" in use)) return [];
+  return i.envs.flatMap((e) => (typeof e?.name === "string" && !use.names.has(e.name.toLowerCase()) ? [e.name] : []));
+}
+/** Deploy guard: `old` = no deployment or none in STALE_MONTHS; `recent` = one inside it; `unknown` = unreadable or unparseable. */
+function deployState(i: Input, name: string): "old" | "recent" | "unknown" {
+  const d = i.deploys?.[name];
+  if (d === null) return "old";
+  if (typeof d !== "string" || Number.isNaN(new Date(d).getTime())) return "unknown";
+  return stale(d, i.now) ? "old" : "recent";
+}
+
 /** Items listed beside the candidates and never deletable: stale PR-less branches (`review`), and what could not be judged (`unknown`). */
 export function others(i: Input): Row[] {
   const out: Row[] = [];
@@ -76,6 +92,11 @@ export function others(i: Input): Row[] {
     const d = i.dates?.[n];
     if (!d || Number.isNaN(new Date(d).getTime())) out.push({ key: `branch:${n}`, kind: "branch", state: "unknown", ev: "no PR; last commit date unreadable" });
     else if (stale(d, i.now)) out.push({ key: `branch:${n}`, kind: "branch", state: "review", ev: `no PR, last commit ${ymd(d)} (>= ${STALE_MONTHS} months)` });
+  }
+  for (const n of unusedEnvs(i)) {
+    const s = deployState(i, n), d = i.deploys?.[n];
+    if (s === "recent") out.push({ key: `env:${n}`, kind: "env", state: "review", ev: `deployed ${ymd(String(d))} (< ${STALE_MONTHS} months)` });
+    else if (s === "unknown") out.push({ key: `env:${n}`, kind: "env", state: "unknown", ev: "latest deployment unreadable or undated" });
   }
   if (ok(i.keys)) for (const k of i.keys) if (Number.isInteger(k?.id) && !("last_used" in k)) out.push({ key: `key:${k.id}`, kind: "key", state: "unknown", ev: `${k.title ?? ""}, no last_used field` });
   if (ok(i.secrets)) for (const s of i.secrets) {
@@ -118,7 +139,7 @@ export function candidates(i: Input): Cand[] {
   }
   const use = envUse(i.wf);
   if (ok(i.envs) && "names" in use) for (const e of i.envs) {
-    if (typeof e?.name === "string" && !use.names.has(e.name.toLowerCase())) add("env", e.name, "no `environment:` names it", "not used by the default branch's workflows");
+    if (typeof e?.name === "string" && !use.names.has(e.name.toLowerCase()) && deployState(i, e.name) === "old") add("env", e.name, `no \`environment:\` names it, no deployment in ${STALE_MONTHS} months`, "not used by the default branch's workflows");
   }
   if (ok(i.keys)) for (const k of i.keys) {
     if (!Number.isInteger(k?.id) || !("last_used" in k)) continue; // a missing field is unknown
