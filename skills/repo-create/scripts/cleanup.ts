@@ -5,7 +5,7 @@
 // name what to delete; candidates are recomputed at that moment and anything not a live candidate refuses the whole run.
 // Exit 0 = a listing was printed; 2 = nothing written (usage, refusal, unreadable repo).
 import { ghGet } from "./lib/gh.ts";
-import { candidates, envUse, KINDS, refuse, type Cand, type Kind, type Src } from "./lib/delete.ts";
+import { candidates, envUse, KINDS, noPr, others, refuse, type Cand, type Kind, type Src } from "./lib/delete.ts";
 import { inventory, list, msgOf } from "./lib/inventory.ts";
 
 const usage = (code: number): never => {
@@ -51,7 +51,15 @@ const input = {
   envs: get("environments", "environments", "environments"), keys: get("deploy keys", "keys", ""),
   secrets: secretFails.length ? { err: secretFails.join("; ") } : inv.section.items, wf: inv.wf,
 };
-const live: Cand[] = candidates(input);
+// one read per PR-less branch (D2 `review`): its last-commit date; unreadable stays undefined = unknown
+const dates: Record<string, string | undefined> = {};
+for (const n of noPr(input)) {
+  const r = ghGet(`repos/${slug}/branches/${n.split("/").map(encodeURIComponent).join("/")}`);
+  const d = r.ok ? r.data?.commit?.commit?.committer?.date : undefined;
+  dates[n] = typeof d === "string" ? d : undefined;
+}
+const live: Cand[] = candidates({ ...input, dates });
+const rest = others({ ...input, dates });
 
 if (named.length || all.length) {
   const why = refuse(named, live, all);
@@ -67,13 +75,18 @@ for (const c of live) console.log(`| ${[c.key, c.reason, c.ev].map(cell).join(" 
 if (!live.length) console.log("(no candidates)");
 console.log("");
 for (const k of KINDS) console.log(`- ${k}: ${live.filter((c) => c.kind === k).length}`);
+if (rest.length) {
+  console.log("\nListed, never candidates (review = a human decides; unknown = could not be judged):\n\n| key | state | evidence |\n|---|---|---|");
+  for (const r of rest) console.log(`| ${[r.key, r.state, r.ev].map(cell).join(" | ")} |`);
+}
+const org = inv.section.items.filter((x) => x.scope.startsWith("org")).map((x) => x.name);
+if (org.length) console.log(`\n- organization secrets (never candidates): ${org.map(cell).join(", ")}`);
 const notes = [...fails, ...secretFails.map((n) => `secrets: ${n}`)];
 const eu = envUse(input.wf);
 if ("unknown" in eu) notes.push(`environments: unknown (${eu.unknown}), none is a candidate`);
 for (const n of notes) console.log(`\n- FAIL/unknown: ${cell(n)}`);
 console.log(`
 Candidates are never a verdict: unknown items are listed above as FAIL or unknown and are never candidates.
-- Branches: a closed PR whose head is the branch's head, and no open PR. Branches without a PR are not candidates (their age is not fetched).
+- Branches: a closed PR whose head is the branch's head, and no open PR. A branch with no PR is only ever listed as review (stale) or unknown.
 - Environments: deleting one also deletes its secrets and protection rules.
-- Organization secrets are never candidates.
 Delete with --delete <key>... (keys as printed) or --delete-all <kind>=<N> (N = the count above); anything that is no longer a candidate refuses the whole run.`);

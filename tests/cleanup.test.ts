@@ -59,7 +59,9 @@ describe("cleanup.ts", () => {
       branches: [br("feat/x"), br("reused"), br("open-pr"), br("both"), br("main"), br("prot", SHA, true), br("nopr")],
       pulls: [pr(1, "feat/x", "closed"), pr(2, "reused", "closed", OTHER), pr(3, "open-pr", "open"), pr(4, "both", "closed"), pr(5, "both", "open"), pr(6, "main", "closed"), pr(7, "prot", "closed")] });
     expect(r.status).toBe(0);
-    expect(keysOf(r.out).filter((k) => k.startsWith("branch:"))).toEqual(["branch:feat/x"]);
+    expect(keysOf(r.out).filter((k) => k.startsWith("branch:"))).toEqual(["branch:feat/x", "branch:nopr"]);
+    expect(r.out).toMatch(/\| branch:nopr \| unknown \|/); // PR-less: listed, not a candidate (its date is unreadable here)
+    expect(r.out).toContain("- branch: 1");
   });
 
   test("CLI: a per-PR cache is a candidate only when its PR is closed", () => {
@@ -128,6 +130,39 @@ describe("cleanup.ts", () => {
     expect(g.status).toBe(2);
     expect(g.out).toContain("not a key");
     expect(g.writes).toBe("");
+  });
+
+  test("CLI: a PR-less stale branch is listed as review, an unreadable date as unknown; never a candidate, never deletable", () => {
+    const commit = (d: number) => ({ commit: { committer: { date: ago(d) } } });
+    const old = cleanupRun(["o/r"], { ...EMPTY, branches: [br("old")], branch: { name: "old", commit: commit(400) } });
+    expect(old.status).toBe(0);
+    expect(old.out).toMatch(/\| branch:old \| review \|/);
+    expect(old.out).toContain("- branch: 0");
+    expect(cleanupRun(["o/r"], { ...EMPTY, branches: [br("young")], branch: { name: "young", commit: commit(5) } }).out).not.toContain("branch:young");
+    expect(cleanupRun(["o/r"], { ...EMPTY, branches: [br("mystery")] }).out).toMatch(/\| branch:mystery \| unknown \|/); // the per-branch read fails
+    // a branch with any PR is not PR-less: no review row
+    expect(cleanupRun(["o/r"], { ...EMPTY, branches: [br("old")], pulls: [pr(1, "old", "open")], branch: { commit: commit(400) } }).out).not.toContain("branch:old");
+    for (const k of ["branch:old", "branch:mystery"]) {
+      const d = cleanupRun(["o/r", "--delete", k], { ...EMPTY, branches: [br("old"), br("mystery")], branch: { commit: commit(400) } });
+      expect(d.status).toBe(2);
+      expect(d.out).toContain("not a current candidate");
+      expect(d.writes).toBe("");
+    }
+  });
+
+  test("CLI: unknown secrets and keys are listed as unknown, org secrets by name; none deletable", () => {
+    const gh = { ...EMPTY, ...wfWith("    env:\n      X: ${{ secrets[matrix.s] }}\n"),
+      secrets: { total_count: 1, secrets: [{ name: "DYN", created_at: ago(9), updated_at: ago(9) }] },
+      orgsecrets: { total_count: 1, secrets: [{ name: "ORG_ONE", created_at: ago(9), updated_at: ago(9) }] },
+      keys: [{ id: 4, title: "nolast" }] };
+    const r = cleanupRun(["o/r"], gh);
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/\| secret:repo\/DYN \| unknown \|/);
+    expect(r.out).toMatch(/\| key:4 \| unknown \|/);
+    expect(r.out).toMatch(/organization secrets \(never candidates\): ORG_ONE/);
+    const d = cleanupRun(["o/r", "--delete", "secret:repo/DYN", "--delete", "key:4"], gh);
+    expect(d.status).toBe(2);
+    expect(d.writes).toBe("");
   });
 
   test("CLI: --delete-all with the wrong N refuses, nothing written", () => {

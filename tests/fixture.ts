@@ -135,6 +135,7 @@ case "$p" in
   users/o) f=whois ;;
   user) f=user ;;
   */protection) f=protection ;;
+  repos/o/r/branches/*) f=branch ;;
   repos/o/r/branches*) f=branches ;;
   repos/o/r/pulls*) f=pulls ;;
   repos/o/r/git/refs/heads/*) f=refs ;;
@@ -289,17 +290,7 @@ export function harness(root: string) {
     const read = (f: string) => readFileSync(join(ghDir, f), "utf8");
     return { status: r.status ?? -1, out: r.stdout + r.stderr, rows: new Map(), calls: read("calls.log"), writes: read("writes.log"), path: bin };
   }
-  /** `secrets.ts <args>` against the fake gh (answers in `gh`; workflows come only through the contents routes). TMPDIR is the fixture dir. */
-  function secretsRun(args: string[], gh: Record<string, unknown | null> = {}): Result {
-    const dir = join(root, `s${n++}`), ghDir = join(dir, "gh"), bin = join(dir, "bin");
-    for (const d of [ghDir, bin]) mkdirSync(d, { recursive: true });
-    writeGh(ghDir, bin, gh);
-    const r = spawnSync(process.execPath, [SECRETS, ...args], { cwd: dir,
-      env: { ...env, PATH: `${bin}:${env.PATH}`, GH_DIR: ghDir, TMPDIR: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }, encoding: "utf8" });
-    const read = (f: string) => readFileSync(join(ghDir, f), "utf8");
-    return { status: r.status ?? -1, out: r.stdout + r.stderr, rows: new Map(), calls: read("calls.log"), writes: read("writes.log"), path: bin };
-  }
-  /** `<script> <args>` against the fake gh, like secretsRun. */
+  /** `<script> <args>` against the fake gh (answers in `gh`; workflows come only through the contents routes). TMPDIR is the fixture dir. */
   const scriptRun = (script: string) => (args: string[], gh: Record<string, unknown | null> = {}): Result => {
     const dir = join(root, `s${n++}`), ghDir = join(dir, "gh"), bin = join(dir, "bin");
     for (const d of [ghDir, bin]) mkdirSync(d, { recursive: true });
@@ -309,6 +300,6 @@ export function harness(root: string) {
     const read = (f: string) => readFileSync(join(ghDir, f), "utf8");
     return { status: r.status ?? -1, out: r.stdout + r.stderr, rows: new Map(), calls: read("calls.log"), writes: read("writes.log"), path: bin };
   };
-  const cleanupRun = scriptRun(CLEANUP), archiveRun = scriptRun(ARCHIVE);
+  const secretsRun = scriptRun(SECRETS), cleanupRun = scriptRun(CLEANUP), archiveRun = scriptRun(ARCHIVE);
   return { audit, apply, ownerAudit, fleet, secretsRun, cleanupRun, archiveRun };
 }

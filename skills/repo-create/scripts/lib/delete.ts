@@ -16,7 +16,11 @@ export type Input = {
   slug: string; defaultBranch: string; now: Date;
   branches: Src<any>; pulls: Src<any>; caches: Src<any>; artifacts: Src<any>; envs: Src<any>; keys: Src<any>;
   secrets: Src<Item>; wf: Files;
+  /** last-commit date of a PR-less branch (see `noPr`); absent or unreadable = unknown */
+  dates?: Record<string, string | undefined>;
 };
+/** A listed item that is NOT a candidate and can never be deleted: `review` (a human decides) or `unknown` (could not be judged). */
+export type Row = { key: string; kind: Kind; state: "review" | "unknown"; ev: string };
 
 const NUM = /^\d+$/;
 /** `<kind>:<id>` exactly as the listing prints it (D1). Null = not a key. */
@@ -53,6 +57,29 @@ export function envUse(wf: Files): { names: Set<string> } | { unknown: string } 
 const days = (iso: string, now: Date) => (now.getTime() - new Date(iso).getTime()) / 86400e3;
 const ok = <T>(s: Src<T>): s is T[] => Array.isArray(s);
 const ymd = (iso: string) => iso.slice(0, 10);
+
+/** Branches that have no PR at all (open or closed), are not the default and not protected: the ones whose age D2 wants. */
+export function noPr(i: Input): string[] {
+  if (!ok(i.branches) || !ok(i.pulls)) return [];
+  return i.branches.filter((b) => b?.name && b.name !== i.defaultBranch && b.protected === false && !i.pulls.some((p: any) => p?.head?.ref === b.name)).map((b) => String(b.name));
+}
+
+/** Items listed beside the candidates and never deletable: stale PR-less branches (`review`), and what could not be judged (`unknown`). */
+export function others(i: Input): Row[] {
+  const out: Row[] = [];
+  for (const n of noPr(i)) {
+    const d = i.dates?.[n];
+    if (!d || Number.isNaN(new Date(d).getTime())) out.push({ key: `branch:${n}`, kind: "branch", state: "unknown", ev: "no PR; last commit date unreadable" });
+    else if (stale(d, i.now)) out.push({ key: `branch:${n}`, kind: "branch", state: "review", ev: `no PR, last commit ${ymd(d)} (>= ${STALE_MONTHS} months)` });
+  }
+  if (ok(i.keys)) for (const k of i.keys) if (Number.isInteger(k?.id) && !("last_used" in k)) out.push({ key: `key:${k.id}`, kind: "key", state: "unknown", ev: `${k.title ?? ""}, no last_used field` });
+  if (ok(i.secrets)) for (const s of i.secrets) {
+    if (!s.used.startsWith("unknown")) continue;
+    const sc = s.scope === "repo" || s.scope === "dependabot" ? s.scope : /^environment .+/.test(s.scope) ? `env:${s.scope.slice(12)}` : null;
+    if (sc) out.push({ key: `secret:${sc}/${s.name}`, kind: "secret", state: "unknown", ev: s.used });
+  }
+  return out;
+}
 
 export function candidates(i: Input): Cand[] {
   const out: Cand[] = [];
