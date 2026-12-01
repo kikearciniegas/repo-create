@@ -37,6 +37,14 @@ describe("--all (fleet)", () => {
     expect(lines.length).toBeGreaterThan(10); // the audits really ran
     for (const l of lines) expect(l).toMatch(/^(api [^ ]+|repo list .*|repo clone o\/[\w.-]+ .*)$/);
   });
+  test("CLI: --json, --strict and --ref are usage errors with --all, before any gh call", () => {
+    for (const extra of [["--json"], ["--strict"], ["--ref", "main"]]) {
+      const r = fleet(pair(), {}, extra);
+      expect(r.status).toBe(2);
+      expect(r.out).toContain("usage:");
+      expect(r.calls.trim()).toBe("");
+    }
+  });
   test("CLI: temp clones removed", () => {
     const r = fleet(pair());
     expect(r.calls).toContain("repo clone o/a"); // clones were made...

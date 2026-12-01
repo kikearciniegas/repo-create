@@ -55,6 +55,7 @@ const isOrg = who.data?.type === "Organization";
 const listed = run("gh", ["repo", "list", owner, "--limit", String(LIMIT), "--json", "name,isArchived,defaultBranchRef"]);
 if (!listed.ok) { console.error(first(listed.err)); process.exit(2); }
 const repos: { name: string; defaultBranchRef?: { name: string } }[] = JSON.parse(listed.out);
+const cut = repos.length >= LIMIT; // the list may be truncated: a repo past the cut could be the one that uses an org secret
 const sections: Section[] = [], allWf: { path: string; text: string }[] = [], allDep: { path: string; text: string }[] = [];
 const unreadable: string[] = [];
 for (const r of repos) {
@@ -67,7 +68,7 @@ if (isOrg) {
   // Used = referenced in any listed repo; "unused" only when every repo's workflows were readable.
   const org = (path: string, key: string, scope: string, f: Files): Section => {
     const res = list(path, key), items: Item[] = [], notes: string[] = [];
-    if (res.ok) for (const s of res.items) items.push({ scope, name: String(s.name), updated: s.updated_at, used: verdict(String(s.name), f) });
+    if (res.ok) for (const s of res.items) items.push({ scope, name: String(s.name), updated: s.updated_at, used: cut ? `unknown (list cut at ${LIMIT})` : verdict(String(s.name), f) });
     else notes.push(`${scope}: ${msgOf(res)}`);
     return { title: `${owner} (organization)`, items, notes };
   };
@@ -78,3 +79,4 @@ if (isOrg) {
   sections.push(sec);
 }
 console.log(renderSecrets({ heading: `repo-create: secret inventory for ${owner} (${repos.length} repos, read-only, names only)`, sections, now, footer: FOOTER }));
+if (cut) console.log(`\nthe list was cut at ${LIMIT}: more may exist`);
