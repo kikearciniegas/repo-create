@@ -180,6 +180,27 @@ describe("transfer.ts: pre-checks, listing, transfer", () => {
     expect(r.out).not.toMatch(/transferred/i);
   });
 
+  test("17b the POST fails but the repo reads back in the org: success line plus GitHub's error, exit 0", () => {
+    const r = run(GO, { transfer: { __wfail: "gh: Bad Gateway (HTTP 502)" }, byid: { ...IN_ORG } }, { backups: true });
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/read back by id/);
+    expect(r.out).toContain("HTTP 502");
+    expect(r.out).not.toMatch(/FAILED/);
+  });
+
+  test("17c the POST fails without an HTTP 4xx and the repo is not yet in the org: UNVERIFIED (exit 1) pointing to --step verify; an unreadable read-back too", () => {
+    const a = run(GO, { transfer: { __wfail: "gh: Bad Gateway (HTTP 502)" } }, { backups: true });
+    expect(a.status).toBe(1);
+    expect(a.out).toContain("UNVERIFIED");
+    expect(a.out).toContain("HTTP 502");
+    expect(a.out).toContain("--step verify --id 1");
+    expect(a.out).not.toContain("FAILED");
+    const b = run(GO, { transfer: { __wfail: "gh: timeout" }, byid: { __err: "gh: Bad Gateway (HTTP 502)" } }, { backups: true });
+    expect(b.status).toBe(1);
+    expect(b.out).toContain("UNVERIFIED");
+    expect(b.out).toContain("--step verify --id 1");
+  });
+
   test("18 a repo already in the org (by its own answer): already transferred, exit 0, nothing written", () => {
     const r = run(GO, { repo: { ...IN_ORG } }, { backups: true });
     expect(r.status).toBe(0);

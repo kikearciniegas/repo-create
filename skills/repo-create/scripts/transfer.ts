@@ -9,7 +9,7 @@
 import { ghGet } from "./lib/gh.ts";
 import { minutesOf, planOf } from "./lib/plans.ts";
 import { remotesReport } from "./lib/clones.ts";
-import { apiWrite, byId, oldSlug, readBack, slugGuard } from "./lib/repoid.ts";
+import { afterFailedWrite, apiWrite, byId, oldSlug, readBack, slugGuard } from "./lib/repoid.ts";
 import { backupsDir, takeSnapshot } from "./lib/snapshot.ts";
 
 const STEPS = ["transfer", "verify", "remotes"];
@@ -123,8 +123,13 @@ const snap = takeSnapshot(slug, d, backupsDir());
 if (!snap.ok) refuse(`snapshot failed: ${snap.why}`);
 console.log(`\nsnapshot: ${snap.file} (${snap.bytes} bytes, ${snap.paths} settings read; not captured: Actions variables, environment secrets, Dependabot secrets, Pages)`);
 const w = apiWrite(["api", "-X", "POST", `repos/${slug}/transfer`, "-f", `new_owner=${org}`]);
-if (!w.ok) { console.log(`FAILED: ${w.err}`); process.exit(1); }
-const back = readBack(id, (x) => String(x?.owner?.login ?? "").toLowerCase() === org.toLowerCase());
+const inOrg = (x: any) => String(x?.owner?.login ?? "").toLowerCase() === org.toLowerCase();
+if (!w.ok) { // read by id anyway: the transfer may have been accepted
+  const f = afterFailedWrite(id, inOrg, w.err, `${slug} is now in ${org}, read back by id ${id}.\nNext: bun transfer.ts ${slug} --to ${org} --step remotes --id ${id}`,
+    `Check with \`bun transfer.ts ${slug} --to ${org} --step verify --id ${id}\`; do not run --step transfer again before it reads as unchanged.`);
+  console.log(f.msg); process.exit(f.code);
+}
+const back = readBack(id, inOrg);
 if (back.verdict === "done") { console.log(`${slug} is now in ${org}, read back by id ${id}.\nNext: bun transfer.ts ${slug} --to ${org} --step remotes --id ${id}`); process.exit(0); }
 if (back.verdict === "not yet") { console.log(`accepted, not complete: id ${id}; run \`bun transfer.ts ${slug} --to ${org} --step verify --id ${id}\``); process.exit(3); }
 console.log(`UNVERIFIED: the POST was accepted but the state is unreadable: ${back.ev} (id ${id})`);

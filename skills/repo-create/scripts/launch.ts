@@ -14,7 +14,7 @@ import { blocker, type Row } from "./lib/apply.ts";
 import { ghGet, run } from "./lib/gh.ts";
 import { checkRotated, scanMirror, type Finding } from "./lib/leaks.ts";
 import { PREFIX, RANDOMISH } from "./lib/names.ts";
-import { apiWrite, readBack, slugGuard } from "./lib/repoid.ts";
+import { afterFailedWrite, apiWrite, readBack, slugGuard } from "./lib/repoid.ts";
 import { remotesReport } from "./lib/clones.ts";
 
 const STEPS = ["rename", "remotes", "flip", "extras"] as const;
@@ -196,8 +196,13 @@ if (step === "rename") {
   }
   const argvW = ["api", "-X", "PATCH", `repos/${slug}`, "-f", `name=${name}`];
   const w = apiWrite(argvW);
-  if (!w.ok) { console.log(`FAILED: ${w.err}`); process.exit(1); }
-  const back = readBack(id, (x) => x?.name === name);
+  const renamedTo = (x: any) => x?.name === name;
+  if (!w.ok) { // read by id anyway: the PATCH may have landed
+    const f = afterFailedWrite(id, renamedTo, w.err, `renamed ${slug} to ${target}, read back by id.\nNext: bun launch.ts ${target} --name ${name} --step remotes --from ${now}`,
+      `Read the state with \`bun launch.ts ${slug} --name ${name}\` before any retry.`);
+    console.log(f.msg); process.exit(f.code);
+  }
+  const back = readBack(id, renamedTo);
   if (back.verdict === "done") {
     console.log(`renamed ${slug} to ${target}, read back by id.\nNext: bun launch.ts ${target} --name ${name} --step remotes --from ${now}`);
     process.exit(0);

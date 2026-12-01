@@ -103,6 +103,27 @@ describe("launch.ts: listing, rename, remotes", () => {
     expect(a.out).toContain("gh: Repository name already exists on this account (HTTP 422)");
   });
 
+  test("8b the PATCH fails: it is read back by id. Renamed anyway: success plus the error (exit 0); not yet and no HTTP 4xx: UNVERIFIED (exit 1); HTTP 4xx: FAILED; unreadable: UNVERIFIED", () => {
+    const go = ["o/r", "--name", "prod", "--step", "rename", "--confirm", "o/r"];
+    const bad = { __wfail: "gh: Bad Gateway (HTTP 502)" };
+    const done = launchRun(go, { repo: { ...REPO, ...bad }, byid: { ...NEW } });
+    expect(done.status).toBe(0);
+    expect(done.out).toContain("read back by id");
+    expect(done.out).toContain("HTTP 502");
+    expect(done.out).not.toContain("FAILED");
+    const later = launchRun(go, { repo: { ...REPO, ...bad } });
+    expect(later.status).toBe(1);
+    expect(later.out).toContain("UNVERIFIED");
+    expect(later.out).toContain("HTTP 502");
+    expect(later.out).not.toContain("FAILED");
+    const refused = launchRun(go, { repo: { ...REPO, __wfail: "gh: Validation Failed (HTTP 422)" } });
+    expect(refused.status).toBe(1);
+    expect(refused.out).toContain("FAILED");
+    const blind = launchRun(go, { repo: { ...REPO, __wfail: "gh: timeout" }, byid: { __err: "gh: Bad Gateway (HTTP 502)" } });
+    expect(blind.status).toBe(1);
+    expect(blind.out).toContain("UNVERIFIED");
+  });
+
   test("9 already renamed: nothing written, exit 0", () => {
     const b = renamed().run(["o/prod", "--name", "prod", "--step", "rename", "--confirm", "o/prod"]);
     expect(b.status).toBe(0);
