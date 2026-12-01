@@ -4,19 +4,25 @@
 // report is trusted alone. gitleaks 8.30.1 exits 1 for findings AND for errors, so it runs with --exit-code 2:
 // 0 = clean, 2 = findings, anything else = refuse. The report is parsed for ids only, never the Secret or Match fields.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export type Finding = { fp: string; rule: string; file: string; line: number; commit: string };
 export type Scan = { verdict: "clean" } | { verdict: "findings"; findings: Finding[] } | { verdict: "refused"; why: string };
 
-export function scanMirror(mirrorDir: string): Scan {
+// The scanner's own configuration must not be steerable from the environment or the scanned history: every GITLEAKS_* variable
+// is dropped (GITLEAKS_CONFIG / GITLEAKS_CONFIG_TOML turn a real finding into "clean"), --config pins the built-in default rules
+// via a minimal file written to the temp dir (the repo's .gitleaks.toml is for PII, not secrets), and --ignore-gitleaks-allow
+// stops a committed "gitleaks:allow" comment from hiding a secret. Two findings with one fingerprint need one waiver (checkRotated).
+export function scanMirror(mirrorDir: string, timeoutMs = 600_000): Scan {
   const tmp = mkdtempSync(join(tmpdir(), "repo-create-leaks-"));
-  const report = join(tmp, "report.json");
+  const report = join(tmp, "report.json"), config = join(tmp, "gitleaks.toml");
   try {
-    const r = spawnSync("gitleaks", ["git", mirrorDir, "--no-banner", "--redact", "--exit-code", "2", "--report-format", "json", "--report-path", report], { encoding: "utf8" });
-    if (r.error) return { verdict: "refused", why: `gitleaks did not run: ${r.error.message}` };
+    writeFileSync(config, "[extend]\nuseDefault = true\n");
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith("GITLEAKS_")));
+    const r = spawnSync("gitleaks", ["git", mirrorDir, "--no-banner", "--redact", "--exit-code", "2", "--config", config, "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", report], { encoding: "utf8", env, timeout: timeoutMs, killSignal: "SIGKILL" });
+    if (r.error) return { verdict: "refused", why: (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? `gitleaks did not finish within ${timeoutMs} ms` : `gitleaks did not run: ${r.error.message}` };
     if (r.status !== 0 && r.status !== 2) return { verdict: "refused", why: `gitleaks exited ${r.status}${r.signal ? ` (${r.signal})` : ""}; the scan did not complete` };
     let rows: unknown;
     try { rows = JSON.parse(readFileSync(report, "utf8")); } catch { return { verdict: "refused", why: `gitleaks exited ${r.status} without a readable report` }; }
