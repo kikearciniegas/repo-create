@@ -26,6 +26,8 @@ ln -s "$PWD/skills/repo-create" ~/.claude/skills/repo-create
 | `skills/repo-create/scripts/audit.ts` | the audit (`bun`); `--json` for apply; parts in `scripts/lib/` (`gh.ts`, `plans.ts`, `owner.ts`, `deploy.ts`, `hooks.ts`) |
 | `skills/repo-create/scripts/apply.ts` | the proposal table (`--propose`) and the approved writes with read-back (`--rows`); pure parts in `lib/apply.ts`, `lib/proposal.ts` |
 | `skills/repo-create/scripts/secrets.ts` | read-only secret-name inventory of one repo or every repo of an owner; pure parts in `lib/secrets.ts` |
+| `skills/repo-create/scripts/cleanup.ts` | lists deletion candidates of one repo (read-only); `--delete` / `--delete-all` delete only named, still-current candidates, with read-back; pure parts in `lib/delete.ts` |
+| `skills/repo-create/scripts/archive.ts` | retires one repo one `--step` at a time (listing without `--confirm`), with read-back |
 | `skills/repo-create/scripts/scan.ts` | read-only stack detection of a working tree |
 | `skills/repo-create/scripts/starter.ts` | a new repo's starter files, each written only when absent; copied from `templates/` |
 | `skills/repo-create/scripts/local-setup.ts` | a clone's gitleaks pre-commit line and repo-local noreply email; prints the Synology Drive exclusions |
@@ -56,6 +58,18 @@ bun ~/.claude/skills/repo-create/scripts/secrets.ts --all [--owner <login>]
 ```
 
 Both are read-only. `audit.ts --all` prints one table with a row per repo (drift, cache, artifacts, LFS, minutes) and lists stale repos (no push in 6 months, a choice). `secrets.ts` prints secret names only, never values: last-updated date, used or unused in the workflows, and a rotate mark after 365 days (a choice). `audit.ts --all` uses temporary clones and deletes them. Exit 0 means a report was printed; exit 2 is a usage error, an unreadable owner or an unreadable repo.
+
+## Cleanup and archive
+
+```sh
+bun ~/.claude/skills/repo-create/scripts/cleanup.ts <owner/name>                       # list candidates, read-only
+bun ~/.claude/skills/repo-create/scripts/cleanup.ts <owner/name> --delete <kind:id>...   # keys exactly as listed
+bun ~/.claude/skills/repo-create/scripts/cleanup.ts <owner/name> --delete-all <kind>=<N> # N = the live candidate count
+bun ~/.claude/skills/repo-create/scripts/archive.ts <owner/name> --step <keys|secrets|envs|hooks|actions|archive>
+bun ~/.claude/skills/repo-create/scripts/archive.ts <owner/name> --step <step> --confirm <owner/name>
+```
+
+With no `--delete`, `--delete-all` or `--confirm` both scripts only list. Candidates are recomputed at delete time; a key that is no longer a candidate, or a wrong count, refuses the whole run (exit 2, nothing written). The first failed write, or any read-back that is not `gone`, stops the run (exit 1) and the rest print `not attempted`. `apply.ts` never deletes. Rules: `SKILL.md` "Cleanup and archive".
 
 ## Apply and the new-repo scripts
 

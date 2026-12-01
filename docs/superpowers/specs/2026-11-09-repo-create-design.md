@@ -141,3 +141,19 @@ Recorded after building `audit.ts --all` and `secrets.ts`. Each one changes how 
 - **1Password (§3).** Which secrets belong in 1Password cannot be observed from GitHub. The report says so and leaves it as an owner check.
 - **Dependabot secrets.** They are judged against the workflow files and `dependabot.yml`, because GitHub exposes them to Dependabot-triggered workflows. A false "unused" is the dangerous error, since plan 3b's `--cleanup` will act on it.
 - **Codespaces.** Codespaces secrets are out of the inventory (none measured; the user-level endpoint is refused with this token).
+
+## Amendments (2026-12-01, plan 3b)
+
+Recorded after building `cleanup.ts` and `archive.ts`. Each one changes how a line above reads. Candidate keys are `<kind>:<id>`; the decisions are numbered as in plan 3b.
+
+- **C1, new scripts (§3).** The spec says cleanup and archive write "after approval", but `apply.ts` refuses every DELETE. Deletion lives in two new scripts, `cleanup.ts` and `archive.ts`; `apply.ts` is unchanged and never deletes. `--cleanup` and `--archive` are not flags of any script. DECIDED by the owner, 2026-11-30.
+- **C2, "stale branches" (§3).** The repos squash-merge, so "fully merged" found 0 of 9 non-default branches. D2 uses the PR state: a closed PR with the branch's head sha and no open PR. A branch with no PR and no commit in 6 months (`STALE_MONTHS`) is listed `review`, never a candidate.
+- **C3, "old artifacts" (§3).** D4: not expired, at least 30 days old (`ARTIFACT_DAYS`, a choice), and not the newest of its name; paged in full (lightfast has more than 100).
+- **C4, `--delete-all <kind>=<N>`.** With many artifacts (lightfast: about 591), retyping each key is impractical, so N, equal to the live candidate count, is the confirmation. The author's call; the owner can veto at review.
+- **D2, unknown items.** Unknown secret verdicts, deploy keys with no `last_used`, and unreadable dates are listed `unknown` in a separate "Listed, never candidates" table. Organization secrets are named in a note. None is ever a candidate.
+- **D3, per-PR caches.** A cache whose `ref` is `refs/pull/<n>/` is a candidate only when PR n is closed in the pulls list.
+- **D5, environments (owner, 2026-12-01).** Unused means no workflow `environment:` names it; an environment with any deployment in the last 6 months (`STALE_MONTHS`) is listed `review`, never a candidate; an unreadable or undated deployment is `unknown`. Deleting an environment deletes its secrets and protection rules.
+- **D6, deploy keys (owner, 2026-12-01).** Orphan = `last_used` older than 6 months, or null (never used); a missing field is `unknown`. Shipped but unverified on live data: the fleet had 0 deploy keys on 2026-11-30.
+- **Stop rule (replaces plan D9's "a failed DELETE stops that kind").** The first failed write, or any read-back that is not `gone`, stops the whole run; every remaining named key prints `not attempted`; exit 1.
+- **Delete order and encoding.** branch, cache, artifact, secret, env, key: secrets before environments, because GitHub deletes an environment's secrets with it. Environment names are URL-encoded as a whole (`/` becomes `%2F`) in environment and environment-secret paths; branch refs keep a literal `/`. Every DELETE argv is built before the first write; a malformed key or id is exit 2 with nothing written.
+- **`archive.ts` (§3 `--archive`).** Each `--step` (`keys`, `secrets`, `envs`, `hooks`, `actions`, `archive`) is its own run, a listing without `--confirm`, and refuses while an earlier step's collection is non-empty or unreadable. The `secrets` step deletes every repository, environment and Dependabot secret regardless of use (the values live in 1Password, §9); organization objects are never touched. Webhook ids must be numeric; a bad id makes the `hooks` step and later steps refuse.

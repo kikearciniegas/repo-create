@@ -14,7 +14,9 @@
 | Existing repo: proposal, apply | `/repo-create --audit <path>` (`SKILL.md` "Existing repo journey") | scripts DONE; prose IN PROGRESS; rehearsal OPEN |
 | Fleet report | `bun audit.ts --all [--owner <login>]` | DONE (plan 3a) |
 | Secret inventory | `bun secrets.ts <owner/name>` or `--all` | DONE (plan 3a) |
-| `--launch`, `--transfer`, `--archive`, `--cleanup` | design spec §3 (plans 3b, 3c) | OPEN |
+| Cleanup | `bun cleanup.ts <owner/name>`, then `--delete` / `--delete-all` | IN PROGRESS (plan 3b) |
+| Archive | `bun archive.ts <owner/name> --step <step>`, then `--confirm` | IN PROGRESS (plan 3b) |
+| `--launch`, `--transfer` | design spec §3 (plan 3c) | OPEN |
 
 ## Before creating a repo (`--owner`)
 
@@ -123,6 +125,42 @@ Nothing is written to GitHub. Failure paths: an unreadable answer puts `FAIL: <f
 
 No value is read or printed. Failure paths: an unreadable list or date shows `FAIL:` in its place; unreadable workflows make every used/unused unknown; a dynamic reference makes the names unknown, never unused; a bad slug, an unreadable owner or an unreadable repo is exit 2. Codespaces secrets are not listed.
 
+## Cleanup (`cleanup.ts`)
+
+1. The owner runs `cleanup.ts <owner/name>`. It reads branches, pull requests, caches, artifacts, environments, deploy keys, secret names and the default branch's workflows, fresh, and prints a table of candidates (`<kind>:<id>`, why, evidence), a count per kind, and a "Listed, never candidates" table (`review` and `unknown`). Nothing is written.
+2. The owner reads the listing and names targets: `--delete <key>...` with keys exactly as printed, or `--delete-all <kind>=<N>` with N equal to the count printed.
+3. The script recomputes the candidates, refuses the whole run if any named key is not a current candidate, N differs, or the source of that kind could not be read (exit 2, nothing written). It builds every DELETE command first; a malformed key or id is also exit 2.
+4. It deletes in the order branch, cache, artifact, secret, env, key, reads each kind back in full, and prints `| <key> | gone |`, `FAILED: still present` or `UNVERIFIED: <first stderr line>` per key.
+5. The first failed write, or any read-back that is not `gone`, stops the run: every remaining named key prints `not attempted`, exit 1. Otherwise exit 0.
+
+```mermaid
+sequenceDiagram
+  actor O as Owner
+  participant C as cleanup.ts
+  participant GH as GitHub
+  O->>C: cleanup.ts owner/name
+  C->>GH: GETs, fully paged
+  C-->>O: candidates, review/unknown rows, counts
+  O->>C: --delete keys or --delete-all kind=N
+  C->>GH: GETs again, candidates recomputed
+  alt a key is not a candidate, N differs, a source is unreadable, or a key is malformed
+    C-->>O: refused, nothing written, exit 2
+  else
+    C->>GH: DELETE in order, then GET read-back per kind
+    C-->>O: gone, FAILED or UNVERIFIED per key, the rest not attempted
+  end
+```
+
+Unknown is never a candidate: an unreadable read shows as `FAIL:` or `unknown` and refuses deletes of that kind; org secrets are named in a note. An environment with a deployment in the last 6 months is `review`; a branch with no PR and no commit in 6 months is `review`. Deleting an environment also deletes its secrets and protection rules (the listing says so). Deploy-key candidates (D6) are shipped but unverified on live data: there were no deploy keys on 2026-11-30.
+
+## Archive (`archive.ts`)
+
+1. The owner runs `archive.ts <owner/name> --step keys`. Without `--confirm` it lists what the step would do, and names any earlier step that is not yet empty. Nothing is written.
+2. The owner runs the same command with `--confirm <owner/name>`, which must equal the slug byte for byte. The step deletes its items (deploy keys, then secrets regardless of use, then environments, then webhooks), or disables Actions, or archives the repo, and reads the collection back.
+3. The owner repeats for `secrets`, `envs`, `hooks`, `actions`, `archive`, in that order. Each `--step` is its own run.
+
+Refusal and failure paths: a `--confirm` that is not the slug, an earlier step's collection non-empty or unreadable, an unreadable collection, a webhook with a non-numeric id (that step and later ones refuse), a malformed key: exit 2, nothing written. The first failed write stops the run and the remaining items print `not attempted`; a read-back that is not `gone` is exit 1. Organization objects are never touched; the secret values live in 1Password.
+
 ## Existing repo (`/repo-create --audit <path>`)
 
 1. No interview. `--audit` is how the owner asks for this journey, not an `audit.ts` flag.
@@ -202,6 +240,11 @@ flowchart TD
 | `audit.ts --all`: only one billing row for the month | the per-repo minutes read as unreliable, with a note, not as a number |
 | `secrets.ts`: a list, a file or a date cannot be read | `FAIL:` in that cell or note; never counted as unused |
 | `secrets.ts`: a bad slug, an unreadable owner or an unreadable repo | message on stderr, exit 2 |
+| `cleanup.ts`: a bad slug, an unreadable repo, or an unknown flag | message or usage on stderr, exit 2 |
+| `cleanup.ts --delete` / `--delete-all`: a key not a current candidate, a wrong N, a source unreadable, a malformed key | `refused, nothing written: …`, exit 2 |
+| `cleanup.ts`: a DELETE fails, or a read-back is `FAILED` / `UNVERIFIED` | the run stops, remaining keys `not attempted`, exit 1 |
+| `archive.ts`: `--confirm` differs from the slug, an earlier step not empty or unreadable | `refused, nothing written: …`, exit 2 |
+| `archive.ts`: a DELETE fails or a read-back is not `gone` | the run stops, remaining items `not attempted`, exit 1 |
 | `scan.ts` on a path that is not a directory | usage, exit 2 |
 | `scan.ts` on an empty folder | every list empty, exit 0 |
 | `starter.ts`: a bad `--slug`, `--license` or `--level`, `--level full` with `--license none`, an existing LICENSE of the other kind, a symlinked target | refused, nothing written, exit 2 |

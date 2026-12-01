@@ -74,6 +74,29 @@ Two modes look across every repository of an owner. Both write nothing to GitHub
 
 Fixes go repo by repo: clone the repo, run `audit.ts <clone>`, then `apply.ts` with the owner's approval. Neither mode changes anything on its own.
 
+## Cleanup and archive (deletes; only on an exact owner instruction)
+
+**`apply.ts` never deletes** (it refuses every DELETE). Deleting is only in two scripts, each a listing until the owner names the targets. No flag means a listing: GETs only, nothing is written. `--admin` and a shell are never used; the default branch, a protected branch and any organization-level object are never touched. Secrets: names only.
+
+- `cleanup.ts <owner/name>`: lists candidates (read-only). `--delete <key>...` takes keys exactly as the listing printed them; `--delete-all <kind>=<N>` requires N to equal the live candidate count of that kind. Candidates are recomputed at delete time; a key that is no longer a candidate, a wrong N, or an unreadable source of that kind refuses the whole run (exit 2, nothing written).
+- `archive.ts <owner/name> --step <keys|secrets|envs|hooks|actions|archive> [--confirm <owner/name>]`: one step per run; without `--confirm` it lists what the step would do.
+
+The decisions behind them (owner, 2026-11-30 and 2026-12-01; spec "Amendments (plan 3b)"):
+
+- **D1, key format:** `<kind>:<id>`, kind = `branch`, `cache`, `artifact`, `env`, `secret`, `key`. Ids: branch name; cache id; artifact id; environment name; secret `<scope>/<name>` with scope `repo`, `env:<E>` or `dependabot`; deploy key id. One parser (`parseKey` in `lib/delete.ts`) serves the listing and `--delete`.
+- **D2, stale branch:** not the default, not protected, a closed PR with the same head sha as the branch, and no open PR. A branch with no PR and no commit in 6 months (`STALE_MONTHS`) is listed `review`, never a candidate. Squash merges make "fully merged" unmeasurable, so the PR state decides.
+- **D3, per-PR cache:** `ref` is `refs/pull/<n>/...` and PR n is closed in the pulls list. An open or unlisted PR is never a candidate.
+- **D4, old artifact:** not expired, at least 30 days old (`ARTIFACT_DAYS`, a choice), and not the newest of its name.
+- **D5, unused environment:** no `environment:` in the default branch's workflows names it, and (owner, 2026-12-01) no deployment in the last 6 months. A recent deployment lists it `review`; an unreadable or undated one, `unknown`. Unreadable workflows or an `environment:` built with `${{` make every environment `unknown`. Deleting an environment also deletes its secrets and protection rules.
+- **D6, orphan deploy key:** `last_used` older than 6 months, or null (never used). A missing `last_used` is `unknown`. Shipped but unverified on live data: the fleet had 0 deploy keys on 2026-11-30 (owner, 2026-12-01).
+- **D7, unused secret:** the `secrets.ts` verdict `unused`, for repo, environment and Dependabot scopes. `unknown (...)` is listed `unknown`; organization secrets are named in a note. Neither is ever a candidate.
+- **D8, archive steps, fixed order:** `keys` (delete every deploy key), `secrets` (every repo, environment and Dependabot secret, regardless of use: the repo is retired and the values live in 1Password), `envs`, `hooks` (ids must be numeric; a bad id makes that step and later ones refuse), `actions` (`PUT actions/permissions` `enabled=false`), `archive` (`PATCH` `archived=true`). Each `--step` is its own run. `--confirm` must equal the slug byte for byte. A step refuses (exit 2, nothing written) while an earlier step's collection is non-empty or unreadable. Organization objects are never touched.
+- **D9, read-back and stop rule:** after the writes of a kind the collection is read again, fully paged: `gone`, `FAILED: still present`, or `UNVERIFIED: <first stderr line>`. The first failed write or any read-back that is not `gone` stops the whole run; every remaining named key prints `not attempted`; exit 1.
+- **Order and encoding.** `cleanup.ts` deletes in the order branch, cache, artifact, secret, env, key: secrets before environments, because GitHub deletes an environment's secrets with it. An environment name is URL-encoded as a whole (`/` becomes `%2F`) in environment and environment-secret paths; branch refs keep a literal `/`. Every DELETE argv is built before the first write, so a malformed key or id is exit 2 with nothing written.
+- **Exit codes:** 0 = a listing was printed, or every written item read back `gone`; 1 = something was written and an item is FAILED, UNVERIFIED or not attempted; 2 = nothing written.
+
+Unknown is never a candidate: a failed read lists `FAIL: ...` or `unknown`, outside the candidate set, and a failed read of a kind refuses every delete of that kind. The owner names the targets in `AskUserQuestion` before any `--delete`, `--delete-all` or `--confirm` run.
+
 ## Repository configuration (the audit's `Repository configuration` table; POLICY.md §1)
 
 Judged against what the owner's plan gives a repo of this visibility, and
