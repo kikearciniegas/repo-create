@@ -55,8 +55,12 @@ describe("lib/audit-paths.ts", () => {
 
 describe("lib/snapshot.ts", () => {
   test("S1 writes a 0600 file with the repo and every GET, a failure as { error }, outside any git repo", () => {
-    const { dir, ans } = probe({ hooks: { __err: "gh: Resource not accessible (HTTP 403)\nsecond line" } }, "takeSnapshot", ["o/r", REPO, "BACKUPS"]);
+    const s = session(PROBE, { hooks: { __err: "gh: Resource not accessible (HTTP 403)\nsecond line" } }); // no backups dir yet
+    const dir = s.dir, bk = join(dir, "backups");
+    expect(existsSync(bk)).toBe(false);
+    const ans = JSON.parse(s.run(["takeSnapshot", JSON.stringify(["o/r", REPO, "@DIR@/backups"])]).out.trim().split("\n").pop()!);
     expect(ans.ok).toBe(true);
+    expect(statSync(bk).mode & 0o777).toBe(0o700);
     expect(ans.file).toMatch(/\/backups\/r-transfer-\d{8}-\d{6}\.json$/);
     expect(statSync(ans.file).mode & 0o777).toBe(0o600);
     const j = JSON.parse(readFileSync(ans.file, "utf8"));
@@ -78,6 +82,28 @@ describe("lib/snapshot.ts", () => {
   test("S3 refuses when the repo has no id to read back", () => {
     const { ans } = probe({}, "takeSnapshot", ["o/r", { ...REPO, id: undefined }, "BACKUPS"]);
     expect(ans.ok).toBe(false);
+    expect(ans.why).toMatch(/id/);
+  });
+  test("S5 a git that cannot run is a refusal, not 'not in a repo'", () => {
+    const s = session(PROBE, {}, { backups: true });
+    rmSync(join(s.dir, "bin/git")); // gh stays; git is gone from PATH
+    const ans = JSON.parse(s.run(["takeSnapshot", JSON.stringify(["o/r", REPO, "@DIR@/backups"])]).out.trim().split("\n").pop()!);
+    expect(ans.ok).toBe(false);
+    expect(readdirSync(join(s.dir, "backups"))).toEqual([]);
+  });
+  test("S6 an existing file of the same name is never overwritten", () => {
+    const fixed = join(ROOT, "fixed-clock.ts");
+    writeFileSync(fixed, `const R = Date; globalThis.Date = class extends R { constructor(...a: any[]) { a.length ? super(...(a as [any])) : super(2026, 0, 2, 3, 4, 5); } } as any;
+const m = await import(${JSON.stringify(LIB)});
+console.log(JSON.stringify(m.takeSnapshot(...JSON.parse(process.argv[2]))));
+`);
+    const s = session(fixed, {}, { backups: true });
+    const file = join(s.dir, "backups/r-transfer-20260102-030405.json");
+    writeFileSync(file, "KEEP");
+    const ans = JSON.parse(s.run([JSON.stringify(["o/r", REPO, "@DIR@/backups"])]).out.trim().split("\n").pop()!);
+    expect(ans.ok).toBe(false);
+    expect(ans.why).toMatch(/EEXIST/);
+    expect(readFileSync(file, "utf8")).toBe("KEEP");
   });
   test("S4 backupsDir: $REPO_CREATE_BACKUPS_DIR, else ~/.claude-backups", () => {
     const s = session(PROBE, {});
