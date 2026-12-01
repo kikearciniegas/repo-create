@@ -231,6 +231,36 @@ describe("transfer.ts: pre-checks, listing, transfer", () => {
     nothing(r);
   });
 
+  test("22b --id names another repo of the org (full_name org1/other, not org1/r): exit 1, never verified, and remotes prints nothing", () => {
+    const other = { ...IN_ORG, full_name: "org1/other", name: "other" };
+    const v = run(VERIFY, { byid: other, repo: { __err: "gh: Not Found (HTTP 404)" } });
+    expect(v.status).toBe(1);
+    expect(v.out).not.toMatch(/verified/i);
+    expect(v.out).toContain("org1/other");
+    nothing(v);
+    const m = run(["o/r", "--to", "org1", "--step", "remotes", "--id", String(REPO.id)], { byid: other, repo: { __err: "gh: Not Found (HTTP 404)" } });
+    expect(m.status).toBe(2);
+    expect(m.out).not.toContain("set-url");
+    // the same name in another case is the same repo
+    expect(run(VERIFY, { byid: { ...IN_ORG, full_name: "ORG1/R" }, repo: { __err: "gh: Not Found (HTTP 404)" } }).status).toBe(0);
+  });
+
+  test("22c the old slug answers HTTP 404: verified, exit 0; HTTP 500: exit 1, never verified, and remotes exits 2 with empty stdout", () => {
+    const ok = run(VERIFY, { byid: { ...IN_ORG }, repo: { __err: "gh: Not Found (HTTP 404)" } });
+    expect(ok.status).toBe(0);
+    expect(ok.out).toMatch(/verified/i);
+    expect(ok.out).toContain("answers 404");
+    const gh = { byid: { ...IN_ORG }, repo: { __err: "gh: Internal Server Error (HTTP 500)" } };
+    const v = run(VERIFY, gh);
+    expect(v.status).toBe(1);
+    expect(v.out).not.toMatch(/verified/i);
+    const m = run(["o/r", "--to", "org1", "--step", "remotes", "--id", String(REPO.id)], gh);
+    expect(m.status).toBe(2);
+    expect(lines(m.out)).toHaveLength(1); // only the refusal line: nothing on stdout
+    expect(m.out).toMatch(/^refused, nothing printed/);
+    nothing(m);
+  });
+
   const REMOTES = ["o/r", "--to", "org1", "--step", "remotes", "--id", String(REPO.id)];
   test("23 remotes before the move is verified: exit 2, no command printed", () => {
     const r = run(REMOTES, { byid: { ...OLD } });

@@ -53,6 +53,7 @@ const verify = (n: number): { code: number; msg: string; full?: string } => {
   if (now !== org.toLowerCase()) return { code: 1, msg: `id ${n} is owned by ${r.data?.owner?.login ?? "an unreadable owner"}, neither ${owner} nor ${org}` };
   const full = String(r.data?.full_name ?? "");
   if (!/^[\w.-]+\/[\w.-]+$/.test(full)) return { code: 1, msg: `id ${n} is in ${org} but its name is unreadable: ${full}` };
+  if (full.toLowerCase() !== `${org}/${name}`.toLowerCase()) return { code: 1, msg: `id ${n} is ${full}, not ${org}/${name}: --id names another repository` };
   const seen = oldSlug(slug, n);
   if (seen === "other") return { code: 1, msg: `TAKEOVER: ${slug} now answers a different repository; do not trust the old URL anywhere` };
   if (seen === "unknown") return { code: 1, msg: `id ${n} is in ${org}, but ${slug} cannot be read, so a takeover is not ruled out; re-run` };
