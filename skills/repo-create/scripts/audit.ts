@@ -26,12 +26,12 @@ function usage(code: number): never {
   process.exit(code);
 }
 const argv = process.argv.slice(2);
-let refGiven = false;
+let refGiven = false, repoGiven = false;
 let repoPath = "", ref = "origin/main", slugArg = "", strict = false, ownerArg = "", json = false, all = false;
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--ref") { ref = argv[++i] ?? usage(2); refGiven = true; }
-  else if (a === "--repo") slugArg = argv[++i] ?? usage(2);
+  else if (a === "--repo") { slugArg = argv[++i] ?? usage(2); repoGiven = true; }
   else if (a === "--strict") strict = true;
   else if (a === "--json") json = true;
   else if (a === "--all") all = true;
@@ -41,7 +41,7 @@ for (let i = 0; i < argv.length; i++) {
   else usage(2);
 }
 if (all ? !!repoPath : !repoPath && !ownerArg) usage(2);
-if (all && (json || strict || refGiven || slugArg)) usage(2); // the fleet report has no JSON, no --strict gate, no ref and no single repo: never silently ignore them
+if (all && (json || strict || refGiven || repoGiven)) usage(2); // the fleet report has no JSON, no --strict gate, no ref and no single repo: never silently ignore them
 
 const git = (...a: string[]) => run("git", ["-C", repoPath, ...a]);
 
