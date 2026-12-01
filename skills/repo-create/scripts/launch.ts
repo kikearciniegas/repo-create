@@ -60,6 +60,15 @@ if (guard) refuse(guard);
 const isNamed = d.name === name; // exact: a case-only change (Prod -> prod) is a real rename
 const target = `${owner}/${name}`;
 
+// Network git/gh calls never wait on a prompt and are cut off after a timeout (a timeout refuses: exit 2). REPO_CREATE_GIT_TIMEOUT_MS
+// overrides both limits (the tests use it to make a hung git short).
+const envMs = Number(process.env.REPO_CREATE_GIT_TIMEOUT_MS);
+const CLONE_MS = envMs > 0 ? envMs : 600_000, LSREMOTE_MS = envMs > 0 ? envMs : 60_000;
+const spawnGit = (cmd: string, args: string[], ms: number) => {
+  const r = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, timeout: ms, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" } });
+  const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+  return { ok: r.status === 0, out: r.stdout ?? "", err: timedOut ? `timed out after ${ms / 1000}s` : (r.stderr ?? "") + (r.error ? String(r.error) : "") };
+};
 const KEEP = /^refs\/(heads\/|tags\/|pull\/\d+\/head$)/;
 /** Mirror-clone the repo, scan it, and (when asked) compare its heads, tags and PR heads with what the remote lists now; the temp dir
  *  is removed whatever happens. `why` = the scan did not complete; `moved` = a ref differs from the remote. */
@@ -68,17 +77,15 @@ const mirrorScan = (checkRefs: boolean): { why: string; findings: Finding[]; mov
   try {
     tmp = mkdtempSync(join(tmpdir(), "repo-create-launch-"));
     const m = join(tmp, "mirror");
-    const c = run("gh", ["repo", "clone", slug, m, "--", "--mirror"]);
+    const c = spawnGit("gh", ["repo", "clone", slug, m, "--", "--mirror"], CLONE_MS);
     if (!c.ok) return { why: `clone failed: ${c.err.trim().split("\n")[0]}`, findings: [], moved: "" };
     const s = scanMirror(m);
     if (s.verdict === "refused") return { why: s.why, findings: [], moved: "" };
     let moved = "";
     if (checkRefs) {
       const mine = run("git", ["-C", m, "for-each-ref", "--format=%(objectname) %(refname)"]);
-      // the mirror's origin is a plain https URL: gh supplies the credential, and git must never wait on a prompt
-      const g = spawnSync("git", ["-C", m, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "ls-remote", "origin"],
-        { encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
-      const theirs = { ok: g.status === 0, out: g.stdout ?? "", err: (g.stderr ?? "") + (g.error ? String(g.error) : "") };
+      // an explicit https URL, not `origin` (which follows gh's git_protocol and may be ssh): gh supplies the credential
+      const theirs = spawnGit("git", ["-C", m, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "ls-remote", `https://github.com/${slug}.git`], LSREMOTE_MS);
       if (!mine.ok || !theirs.ok) moved = `cannot compare refs: ${(mine.ok ? theirs : mine).err.trim().split("\n")[0]}`;
       else {
         const norm = (t: string) => t.split("\n").map((l) => l.replace("\t", " ")).filter((l) => KEEP.test(l.split(" ")[1] ?? "") && !l.endsWith("^{}"));

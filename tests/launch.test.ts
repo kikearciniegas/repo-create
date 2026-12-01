@@ -149,9 +149,22 @@ describe("launch.ts: listing, rename, remotes", () => {
 // flip: a repo named prod (served from the fake's `r` through the alias), private, with SECURITY.md, a source repo to mirror, and a clean scanner.
 const PUBLIC = { ...NEW, private: false };
 const FLIPPING = { repo: { ...NEW, __after: PUBLIC }, byid: { ...NEW, __after: PUBLIC }, contents_SECURITY_md: { name: "SECURITY.md", type: "file" } };
+// A git shim in the session's bin: logs "<GIT_TERMINAL_PROMPT> <argv>" per call, fails `ls-remote` when asked, else runs the real git.
+const gitShim = (s: { dir: string }, failLsRemote = false, hang = false) => {
+  rmSync(join(s.dir, "bin", "git"), { force: true });
+  writeFileSync(join(s.dir, "bin", "git"), `#!/bin/sh
+echo "GTP=$GIT_TERMINAL_PROMPT SSH=$GIT_SSH_COMMAND $*" >> "$TMPDIR/git.log"
+${hang ? `for a in "$@"; do [ "$a" = ls-remote ] && exec ${Bun.which("sleep")} 30; done` : ""}
+${failLsRemote ? 'for a in "$@"; do [ "$a" = ls-remote ] && { echo "fatal: could not read Username (no credentials)" >&2; exit 128; }; done' : ""}
+for a in "$@"; do case "$a" in https://github.com/o/prod.git) a="$TMPDIR/prod" ;; esac; set -- "$@" "$a"; shift; done
+exec ${Bun.which("git")} "$@"
+`, { mode: 0o755 });
+};
+
 const flipSession = (gh: Record<string, unknown | null> = {}, opts: Parameters<typeof session>[2] = {}) => {
   const s = session(LAUNCH, { ...FLIPPING, ...gh }, { source: { name: "prod" }, gitleaks: { exit: 0, report: [] }, alias: { "o/prod": "r" }, ...opts });
   writeFileSync(join(s.dir, "gh", "alias.on"), "");
+  gitShim(s); // ls-remote goes to https://github.com/o/prod.git: the shim points it at the local source repo
   return s;
 };
 const FLIP = ["o/prod", "--name", "prod", "--step", "flip"];
@@ -295,31 +308,25 @@ describe("launch.ts: flip", () => {
     expect(other.writes).toBe("");
   });
 
-  // A git shim in the session's bin: logs "<GIT_TERMINAL_PROMPT> <argv>" per call, fails `ls-remote` when asked, else runs the real git.
-  const gitShim = (s: { dir: string }, failLsRemote = false) => {
-    rmSync(join(s.dir, "bin", "git"), { force: true });
-    writeFileSync(join(s.dir, "bin", "git"), `#!/bin/sh
-echo "GTP=$GIT_TERMINAL_PROMPT $*" >> "$TMPDIR/git.log"
-${failLsRemote ? 'for a in "$@"; do [ "$a" = ls-remote ] && { echo "fatal: could not read Username (no credentials)" >&2; exit 128; }; done' : ""}
-exec ${Bun.which("git")} "$@"
-`, { mode: 0o755 });
-  };
-
-  test("21 the ref re-check runs git ls-remote with gh as the only credential helper and no terminal prompt", () => {
+  test("24 the ref re-check runs git ls-remote with gh as the only credential helper and no terminal prompt", () => {
     const s = flipSession();
     gitShim(s);
     expect(s.run(GO).status).toBe(0);
     const ls = readFileSync(join(s.dir, "git.log"), "utf8").split("\n").filter((l) => l.includes("ls-remote"));
     expect(ls.length).toBe(1);
-    expect(ls[0]).toContain("GTP=0");
+    expect(ls[0]).toContain("GTP=0 SSH=ssh -o BatchMode=yes");
+    expect(ls[0]).toContain(" ls-remote https://github.com/o/prod.git"); // explicit https URL, not `origin`
     expect(ls[0]).toContain("-c credential.helper= -c credential.helper=!gh auth git-credential");
   });
 
-  test("22 refusals before the PATCH, each exit 2 with nothing written: SECURITY.md read error, a SECURITY.md directory, clone failure, ls-remote failure, private not a boolean, a --confirm that is not the slug, no temp dir", () => {
+  test("25 refusals before the PATCH, each exit 2 with nothing written: SECURITY.md read error, a SECURITY.md directory, clone failure, ls-remote failure, private not a boolean, a --confirm that is not the slug, no temp dir", () => {
     const nothing = (r: { status: number; writes: string }, why: string) => { expect(r.status, why).toBe(2); expect(r.writes, why).toBe(""); };
     const e = flipSession({ contents_SECURITY_md: { __err: "gh: Server Error (HTTP 500)" } }).run(GO);
     nothing(e, "500"); expect(e.out).toContain("HTTP 500");
     nothing(flipSession({ contents_SECURITY_md: [{ name: "x", type: "file" }] }).run(GO), "a directory at SECURITY.md");
+    for (const type of ["symlink", "submodule"]) nothing(flipSession({ contents_SECURITY_md: { name: "SECURITY.md", type } }).run(GO), `SECURITY.md is a ${type}`);
+    const h = flipSession({}, { env: { REPO_CREATE_GIT_TIMEOUT_MS: "1500" } }); gitShim(h, false, true); // ls-remote hangs past the limit
+    const hung = h.run(GO); nothing(hung, "hung ls-remote"); expect(hung.out).toContain("timed out");
     const c = flipSession({}, { source: undefined }).run(GO);
     nothing(c, "clone"); expect(c.out).toContain("clone failed");
     const s = flipSession(); gitShim(s, true);
@@ -330,7 +337,7 @@ exec ${Bun.which("git")} "$@"
     try { const m = t.run(GO); nothing(m, "mkdtemp"); expect(m.out).toContain("scan setup failed"); } finally { chmodSync(t.dir, 0o755); }
   });
 
-  test("23 after the PATCH: unreadable read-back is UNVERIFIED; a failed PATCH is re-read (public: success, private: FAILED, unreadable: UNVERIFIED); all exit 1 unless public", () => {
+  test("26 after the PATCH: unreadable read-back is UNVERIFIED; a failed PATCH is re-read (public: success, private: FAILED, unreadable: UNVERIFIED); all exit 1 unless public", () => {
     const un = flipSession({ repo: { ...NEW, __after: PUBLIC }, byid: { __err: "gh: Server Error (HTTP 500)" } }).run(GO);
     expect(lines(un.writes)).toEqual([PATCH]);
     expect(un.status).toBe(1); expect(un.out).toContain("UNVERIFIED");
