@@ -3,7 +3,8 @@
 // `transfer.ts`: pre-checks, listing and the `transfer` step. Tests run the real CLI against the fake gh, which logs every call:
 // "nothing written" is proven from writes.log, never from an exit code.
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, readdirSync, readFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { harness, REPO, TRANSFER } from "./fixture";
@@ -184,5 +185,84 @@ describe("transfer.ts: pre-checks, listing, transfer", () => {
     expect(r.status).toBe(0);
     expect(r.out).toMatch(/already/i);
     expect(r.writes).toBe("");
+  });
+  const VERIFY = ["o/r", "--to", "org1", "--step", "verify", "--id", String(REPO.id)];
+  const OLD = { ...REPO, owner: { login: "o" } };
+
+  test("18 verify in one session: pending (3), pending (3), then the org (0): re-runnable, nothing written in any run", () => {
+    const s = session(TRANSFER, { ...OK, byid__seq: [OLD, OLD, IN_ORG], repo: { ...IN_ORG } }, {});
+    const a = s.run(VERIFY), b = s.run(VERIFY), c = s.run(VERIFY);
+    expect([a.status, b.status, c.status]).toEqual([3, 3, 0]);
+    expect(a.out).toMatch(/pending/i);
+    expect(a.out).not.toMatch(/verified/i);
+    expect(c.out).toMatch(/verified/i);
+    expect(c.writes).toBe("");
+    expect(readFileSync(join(s.dir, "gh", "writes.log"), "utf8")).toBe("");
+  });
+
+  test("19 verified while the old slug redirects to the same id: exit 0 and the by-hand next steps", () => {
+    const r = run(VERIFY, { byid: { ...IN_ORG }, repo: { ...IN_ORG } });
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/verified/i);
+    for (const t of ["audit.ts", "--repo org1/r", "apply.ts", "--propose", "--rows", "branch protection is written by its own writer"]) expect(r.out, t).toContain(t);
+    nothing(r);
+  });
+
+  test("20 the old slug answers a different id: TAKEOVER, exit 1", () => {
+    const r = run(VERIFY, { byid: { ...IN_ORG }, repo: { ...REPO, id: REPO.id + 1 } });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("TAKEOVER");
+    expect(r.out).not.toMatch(/verified/i);
+    nothing(r);
+  });
+
+  test("21 repositories/<id> is a 404: exit 1, the reason verbatim", () => {
+    const r = run(VERIFY, { byid: { __err: "gh: Not Found (HTTP 404)" } });
+    expect(r.status).toBe(1);
+    expect(r.out + r.err).toContain("gh: Not Found (HTTP 404)");
+    nothing(r);
+  });
+
+  test("22 the owner is a third party: exit 1", () => {
+    const r = run(VERIFY, { byid: { ...REPO, owner: { login: "stranger" } } });
+    expect(r.status).toBe(1);
+    expect(r.out + r.err).toContain("stranger");
+    expect(r.out).not.toMatch(/verified/i);
+    nothing(r);
+  });
+
+  const REMOTES = ["o/r", "--to", "org1", "--step", "remotes", "--id", String(REPO.id)];
+  test("23 remotes before the move is verified: exit 2, no command printed", () => {
+    const r = run(REMOTES, { byid: { ...OLD } });
+    expect(r.status).toBe(2);
+    expect(r.out).not.toContain("set-url");
+    nothing(r);
+  });
+
+  test("24 remotes after the move: the exact old-to-new commands for a real clone, and no checkout changes", () => {
+    const s = session(TRANSFER, { ...OK, byid: { ...IN_ORG }, repo: { ...IN_ORG } }, { roots: ["@DIR@/code"] });
+    const d0 = join(s.dir, "code", "c");
+    mkdirSync(d0, { recursive: true });
+    const d = realpathSync(d0); // git prints the resolved path
+    const git = (...a: string[]) => spawnSync("git", ["-C", d, ...a], { encoding: "utf8" }).stdout;
+    git("init", "-q"); git("remote", "add", "origin", "git@github.com:o/r.git");
+    const cfg = () => readFileSync(join(d, ".git", "config"), "utf8");
+    const before = cfg();
+    const r = s.run(REMOTES);
+    expect(r.status).toBe(0);
+    expect(lines(r.out).filter((l) => l.includes("set-url")).map((l) => l.trim())).toEqual([`git --git-dir=${d}/.git remote set-url origin git@github.com:org1/r.git`]);
+    expect(r.out).toContain("other machines: not checked");
+    expect(r.writes).toBe("");
+    expect(cfg()).toBe(before);
+  });
+
+  test("25 --step transfer --confirm again after success: already in the org, no second POST", () => {
+    const s = session(TRANSFER, { ...OK, ...ACCEPTED, byid: { ...IN_ORG } }, { backups: true });
+    expect(s.run(GO).status).toBe(0);
+    writeFileSync(join(s.dir, "gh", "repo.json"), JSON.stringify(IN_ORG));
+    const r = s.run(GO);
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/already/i);
+    expect(lines(readFileSync(join(s.dir, "gh", "writes.log"), "utf8"))).toHaveLength(1);
   });
 });

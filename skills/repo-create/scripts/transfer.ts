@@ -8,7 +8,8 @@
 // 3 = pending (accepted, the repo is not yet in the org).
 import { ghGet } from "./lib/gh.ts";
 import { minutesOf, planOf } from "./lib/plans.ts";
-import { apiWrite, readBack, slugGuard } from "./lib/repoid.ts";
+import { remotesReport } from "./lib/clones.ts";
+import { apiWrite, byId, oldSlug, readBack, slugGuard } from "./lib/repoid.ts";
 import { backupsDir, takeSnapshot } from "./lib/snapshot.ts";
 
 const STEPS = ["transfer", "verify", "remotes"];
@@ -38,10 +39,36 @@ if (!/^[\w.-]+\/[\w.-]+$/.test(slug)) { console.error(`not an owner/name: ${slug
 if (!/^[\w.-]+$/.test(org)) { console.error(`--to is not an org login: ${org}`); process.exit(2); }
 if ((step === "verify" || step === "remotes") !== (idArg !== "") || (idArg !== "" && !/^\d+$/.test(idArg))) usage(2);
 if (confirm !== undefined && (step !== "transfer" || confirm !== slug)) refuse(step === "transfer" ? `--confirm ${confirm} is not ${slug}` : "--confirm needs --step transfer");
-if (step === "verify" || step === "remotes") refuse(`--step ${step} is not available in this version`);
 
 const [owner, name] = slug.split("/");
 const first = (m: string) => m.split("\n")[0];
+
+// verify: ONE read of repositories/<id> per run (re-run to poll). Success = the id shows the org as owner; nothing is written.
+// 0 verified, 1 failed or unreadable (incl. TAKEOVER), 3 still the old owner. `full` is the id's current full_name.
+const verify = (n: number): { code: number; msg: string; full?: string } => {
+  const r = byId(n);
+  if (!r.ok) return { code: 1, msg: `cannot read repository id ${n}: ${first(r.msg)}` };
+  const now = String(r.data?.owner?.login ?? "").toLowerCase();
+  if (now === owner.toLowerCase() && now !== org.toLowerCase()) return { code: 3, msg: `pending: id ${n} is still owned by ${r.data.owner.login}; re-run this step later` };
+  if (now !== org.toLowerCase()) return { code: 1, msg: `id ${n} is owned by ${r.data?.owner?.login ?? "an unreadable owner"}, neither ${owner} nor ${org}` };
+  const full = String(r.data?.full_name ?? "");
+  if (!/^[\w.-]+\/[\w.-]+$/.test(full)) return { code: 1, msg: `id ${n} is in ${org} but its name is unreadable: ${full}` };
+  const seen = oldSlug(slug, n);
+  if (seen === "other") return { code: 1, msg: `TAKEOVER: ${slug} now answers a different repository; do not trust the old URL anywhere` };
+  if (seen === "unknown") return { code: 1, msg: `id ${n} is in ${org}, but ${slug} cannot be read, so a takeover is not ruled out; re-run` };
+  return { code: 0, msg: `verified: id ${n} is ${full}; the old name ${seen === "same" ? "redirects to it" : "answers 404"}.
+Next, by hand (this script re-applies nothing):
+  bun audit.ts <path> --repo ${full}
+  bun apply.ts <path> --propose, then apply the approved --rows; branch protection is written by its own writer.
+Then: bun transfer.ts ${slug} --to ${org} --step remotes --id ${n}`, full };
+};
+if (step === "verify") { const v = verify(Number(idArg)); (v.code === 1 ? console.error : console.log)(v.msg); process.exit(v.code); }
+if (step === "remotes") {
+  const v = verify(Number(idArg));
+  if (v.code !== 0) { console.error(`refused, nothing printed: not verified (${v.msg.split("\n")[0]})`); process.exit(2); }
+  console.log(remotesReport(slug, v.full!));
+  process.exit(0);
+}
 const repo = ghGet(`repos/${slug}`);
 if (!repo.ok) refuse(first(repo.msg));
 const d = repo.ok ? repo.data : null;
