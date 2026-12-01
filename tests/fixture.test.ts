@@ -53,7 +53,8 @@ describe("fixture: sessions and writes", () => {
   test("F4 a write applies repo__after and byid__after; the alias and the id answer the new body", () => {
     const after = { id: 1, full_name: "o/prod", name: "prod" };
     const s = session(PROBE, { repo__after: after, byid: { id: 1, full_name: "o/r" }, byid__after: after }, { alias: { "o/prod": "r" } });
-    expect(JSON.parse(get(s, "repos/o/prod")).full_name).toBe("o/r"); // the alias answers as the repo, before the write too
+    const pre = s.run(["gh", "api", "repos/o/prod"]); // the new slug does not exist before the rename (changed from round 0, which served it early)
+    expect([pre.status, pre.out]).toEqual([1, "gh: Not Found (HTTP 404)"]);
     s.run(["gh", "api", "-X", "PATCH", "repos/o/r", "-f", "name=prod"]);
     expect(JSON.parse(get(s, "repos/o/r")).full_name).toBe("o/prod");
     expect(JSON.parse(get(s, "repos/o/prod")).full_name).toBe("o/prod");
@@ -73,6 +74,40 @@ describe("fixture: sessions and writes", () => {
     expect(r.status).toBe(9);
     expect(r.calls).toContain("repo rename x y");
     expect(r.writes).toBe("");
+  });
+});
+
+describe("fixture: round 1 (writes end sequences, 404s, write responses)", () => {
+  test("I1 a write that applies __after ends the key's sequence (and byid's): the next GET is the written body", () => {
+    const s = session(PROBE, { repo__seq: [B(1), B(2)], repo__after: B(9), byid__seq: [B(1), B(2)], byid__after: B(9) });
+    expect(JSON.parse(get(s, "repos/o/r")).n).toBe(1);
+    s.run(["gh", "api", "-X", "PATCH", "repos/o/r", "-f", "x=1"]);
+    expect(JSON.parse(get(s, "repos/o/r")).n).toBe(9);
+    expect(JSON.parse(get(s, "repositories/1")).n).toBe(9);
+  });
+  test("I1 without a write the sequence still advances; a write with no __after leaves it alone", () => {
+    const s = session(PROBE, { repo__seq: [B(1), B(2)] });
+    get(s, "repos/o/r");
+    s.run(["gh", "api", "-X", "PATCH", "repos/o/r", "-f", "x=1"]);
+    expect(JSON.parse(get(s, "repos/o/r")).n).toBe(2);
+  });
+  test("I2 a missing route or file fails like gh: exit 1, stderr says HTTP 404", () => {
+    const s = session(PROBE, {});
+    for (const p of ["repos/o/nope", "repos/o/r/no-such-route", "repos/o/r/actions/runs"]) {
+      const r = s.run(["gh", "api", p]);
+      expect([r.status, r.out]).toEqual([1, "gh: Not Found (HTTP 404)"]);
+    }
+  });
+  test("I2 the alias is off until the rename write is applied, then both slugs answer", () => {
+    const s = session(PROBE, { repo__after: { id: 1, full_name: "o/prod" } }, { alias: { "o/prod": "r" } });
+    expect(s.run(["gh", "api", "repos/o/prod"]).status).toBe(1);
+    s.run(["gh", "api", "-X", "PATCH", "repos/o/r", "-f", "name=prod"]);
+    expect(s.run(["gh", "api", "repos/o/prod"]).status).toBe(0);
+  });
+  test("a write prints its `<key>__resp` body (a 202 transfer body), nothing when none is given", () => {
+    const s = session(PROBE, { transfer__resp: { id: 7, full_name: "o/r" } });
+    expect(JSON.parse(s.run(["gh", "api", "-X", "POST", "repos/o/r/transfer", "-f", "new_owner=acme"]).out).id).toBe(7);
+    expect(s.run(["gh", "api", "-X", "PATCH", "repos/o/r", "-f", "a=1"]).out).toBe("");
   });
 });
 

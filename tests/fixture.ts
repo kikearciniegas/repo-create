@@ -99,6 +99,7 @@ if [ "$1" = repo ] && [ "$2" = clone ]; then
   git clone -q \${m:---no-checkout} "$GH_DIR/../\${3#o/}" "$4"; exit $?
 fi
 w=; p=$2; GHD="$GH_DIR"
+nf() { printf %s "gh: Not Found (HTTP 404)" >&2; exit 1; } # a route or file nothing answers: gh's 404
 if [ "$1" = api ] && [ "$2" = -X ] && [ $# -ge 4 ]; then
   w=$3; p=$4; shift 4
   echo "WRITE $w $p $*" >> "$GH_DIR/writes.log"
@@ -106,8 +107,8 @@ if [ "$1" = api ] && [ "$2" = -X ] && [ $# -ge 4 ]; then
 else
   [ "$1" = api ] && [ $# -eq 2 ] || exit 9
 fi
-# alias: lines "o/prod r" make repos/o/prod… answer as repos/o/r… (ASSUMPTION U3: the old or the new slug redirects to the repo)
-[ -f "$GH_DIR/alias" ] && while read -r a t; do case "$p" in repos/$a|repos/$a/*|repos/$a\?*) p="repos/o/$t\${p#repos/$a}" ;; esac; done < "$GH_DIR/alias"
+# alias: lines "o/prod r" make repos/o/prod… answer as repos/o/r… (Unverified, U3: the new slug answers as the repo only once the rename write was applied, 404 before; the old slug redirects)
+[ -f "$GH_DIR/alias" ] && [ -f "$GH_DIR/alias.on" ] && while read -r a t; do case "$p" in repos/$a|repos/$a/*|repos/$a\?*) p="repos/o/$t\${p#repos/$a}" ;; esac; done < "$GH_DIR/alias"
 case "$p" in repos/o/*)
   n=\${p#repos/o/}; n=\${n%%/*}; n=\${n%%\\?*}
   if [ -n "$n" ] && [ "$n" != r ] && [ -d "$GH_DIR/$n" ]; then GHD="$GH_DIR/$n"; p="repos/o/r\${p#repos/o/$n}"; fi ;;
@@ -154,9 +155,9 @@ case "$p" in
   gitignore/templates/Node) f=gitignore ;;
   repositories/*) f=byid ;;
   user/memberships/orgs/*) f=membership ;;
-  repos/o/*) exit 1 ;;
-  repos/*/*) q=\${p#repos/*/}; case "$q" in */*) exit 1 ;; esac; f=dest ;; # a repo of another owner (a transfer's destination)
-  *) exit 1 ;;
+  repos/o/*) nf ;;
+  repos/*/*) q=\${p#repos/*/}; case "$q" in */*) nf ;; esac; f=dest ;; # a repo of another owner (a transfer's destination)
+  *) nf ;;
 esac
 if [ -n "$w" ]; then
   if [ -f "$GHD/$f.wfail" ]; then cat "$GHD/$f.wfail" >&2; exit 1; fi
@@ -165,8 +166,11 @@ if [ -n "$w" ]; then
   if [ -f "$GHD/$f.after.json" ]; then
     cp "$GHD/$f.after.json" "$GHD/$f.json"; rm -f "$GHD/$f.err" "$GHD/$f".page*.json
     # the id and the slug are one repository: its \`repo__after\` moves \`byid__after\` with it
-    if [ "$f" = repo ] && [ -f "$GHD/byid.after.json" ]; then cp "$GHD/byid.after.json" "$GHD/byid.json"; fi
+    if [ "$f" = repo ] && [ -f "$GHD/byid.after.json" ]; then cp "$GHD/byid.after.json" "$GHD/byid.json"; rm -f "$GHD"/byid.seq.*; fi
+    # a write ends the key's \`__seq\` (the next GET is the written body); a repo write also switches the alias on
+    rm -f "$GHD/$f".seq.*; [ "$f" = repo ] && : > "$GH_DIR/alias.on"
   fi
+  [ -f "$GHD/$f.resp.json" ] && cat "$GHD/$f.resp.json"
   exit 0
 fi
 # \`<key>__seq\`: the nth GET of the key answers body n, the last repeats; the counter lives in the fixture dir
@@ -177,7 +181,7 @@ if [ -f "$GHD/$f.seq.n" ]; then
   cat "$GHD/$f.seq.$c.json"; exit 0
 fi
 if [ -f "$GHD/$f.err" ]; then cat "$GHD/$f.err" >&2; exit 1; fi
-[ -f "$GHD/$f.json" ] || exit 1
+[ -f "$GHD/$f.json" ] || nf
 pg=1; case "$p" in *[?\\&]page=*) pg=\${p##*page=}; pg=\${pg%%&*} ;; esac
 if [ "$pg" -ge 2 ] 2>/dev/null; then
   if [ -f "$GHD/$f.page$pg.json" ]; then cat "$GHD/$f.page$pg.json"; else cat "$GHD/$f.empty.json"; fi
@@ -188,7 +192,9 @@ cat "$GHD/$f.json"
 
 /** The same answer with every array emptied (total_count kept): what a page past the end looks like. */
 const emptied = (v: unknown): unknown => Array.isArray(v) ? [] : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, Array.isArray(x) ? [] : x])) : v;
-/** Write the fake gh's answers; `{ __err: text }` makes that endpoint fail with `text` on stderr;
+/** Write the fake gh's answers; a missing route or answer fails as gh does on a 404 (exit 1, stderr `gh: Not Found (HTTP 404)`);
+ *  `<key>__resp: body` is what a write to the endpoint prints on success (none by default);
+ *  a write that applies `<key>__after` also ends that key's `__seq` (and byid's, for repo), so later GETs show the write; `{ __err: text }` makes that endpoint fail with `text` on stderr;
  *  `__after: value` (beside the answer or the `__err`) is what the endpoint answers once written;
  *  `__wfail: text` makes a write to it exit 1 with `text`; `__wbreak: true` makes a write remove the repo's .git,
  *  so the next audit cannot read the tree. */
@@ -204,6 +210,8 @@ export function writeGh(ghDir: string, bin: string, gh: Record<string, unknown |
     if (pg) { writeFileSync(join(ghDir, `${pg[1]}.page${pg[2]}.json`), JSON.stringify(v)); continue; }
     const wi = /^(.+)__wfail_(.+)$/.exec(k); // `<key>__wfail_<id>`: a write to the path ending in <id> exits 1 with this text
     if (wi) { writeFileSync(join(ghDir, `${wi[1]}.wfail_${wi[2]}`), String(v)); continue; }
+    const rs = /^(.+)__resp$/.exec(k); // `<key>__resp`: the body a write to <key> prints (e.g. `transfer__resp`, the 202 body)
+    if (rs) { writeFileSync(join(ghDir, `${rs[1]}.resp.json`), JSON.stringify(v)); continue; }
     const af = /^(.+)__after$/.exec(k); // `<key>__after`: the answer once written, for an endpoint whose answer is a bare array
     if (af) { writeFileSync(join(ghDir, `${af[1]}.after.json`), JSON.stringify(v)); continue; }
     if (!(v as any).__err) writeFileSync(join(ghDir, `${k}.empty.json`), JSON.stringify(emptied(v)));
