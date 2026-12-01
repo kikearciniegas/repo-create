@@ -244,6 +244,14 @@ describe("cleanup.ts deletes", () => {
     expect(wlines(both.writes)).toEqual(["WRITE DELETE repos/o/r/actions/artifacts/2"]);
   });
 
+  test("CLI: read-back pages the whole collection: an item deleted from page 2 reads back gone", () => {
+    const all = Array.from({ length: 150 }, (_, i) => art(i + 1, "a", 31 + i)); // id 1 newest; 149 candidates, ids 101..150 on page 2
+    const gh = { ...EMPTY, artifacts: { total_count: 150, artifacts: all.slice(0, 100), __after: { total_count: 149, artifacts: all.slice(0, 100) } }, artifacts__page2: { total_count: 150, artifacts: all.slice(100) } };
+    const r = cleanupRun(["o/r", "--delete", "artifact:150"], gh);
+    expect(r.out).toContain("| artifact:150 | gone |");
+    expect(r.status).toBe(0);
+  });
+
   test("CLI: read-back is UNVERIFIED when the collection cannot be re-read, exit 1", () => {
     const { artifacts, ...rest } = ONE_EACH;
     const r = cleanupRun(["o/r", "--delete", "artifact:2"], { ...rest, artifacts: { total_count: 2, artifacts: [art(1, "a", 31), art(2, "a", 40)], __after: { __err: "x" } } });
