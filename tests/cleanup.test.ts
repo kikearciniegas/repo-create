@@ -26,7 +26,7 @@ const EMPTY = {
   contents__github_workflows: [], contents__github_dependabot_yml: NOT_FOUND, contents__github_dependabot_yaml: NOT_FOUND,
 };
 const br = (name: string, sha = SHA, prot = false) => ({ name, protected: prot, commit: { sha } });
-const pr = (number: number, ref: string, state: "open" | "closed", sha = SHA) => ({ number, state, head: { ref, sha, repo: { full_name: "o/r" } } });
+const pr = (number: number, ref: string, state: "open" | "closed", sha = SHA) => ({ number, state, head: { ref, sha, repo: { id: 1, full_name: "o/r" } } });
 const art = (id: number, name: string, days: number, extra: Record<string, unknown> = {}) => ({ id, name, size_in_bytes: 10, expired: false, created_at: ago(days), ...extra });
 const cache = (id: number, ref: string) => ({ id, ref, key: `k${id}`, size_in_bytes: 5, last_accessed_at: ago(1) });
 const keysOf = (out: string) => out.split("Listed, never candidates")[0].split("\n").filter((l) => l.startsWith("| ")).map((l) => l.split(" | ")[0].slice(2));
@@ -271,6 +271,27 @@ describe("cleanup.ts deletes", () => {
     expect(wlines(r.writes)).toEqual(["WRITE DELETE repos/o/r/actions/artifacts/2"]);
   });
 
+  test("CLI: a renamed repo still gets its branch candidates (a PR is judged by head repo id, not by the typed slug)", () => {
+    const p = { number: 1, state: "closed", head: { ref: "feat/x", sha: SHA, repo: { id: 1, full_name: "o/renamed" } } };
+    const r = cleanupRun(["o/r"], { ...EMPTY, branches: [br("feat/x")], pulls: [p] });
+    expect(keysOf(r.out)).toContain("branch:feat/x");
+  });
+
+  test("CLI: a read-back that is not gone stops the later kinds", () => {
+    const { artifacts, ...rest } = ONE_EACH;
+    const r = cleanupRun(["o/r", "--delete", "artifact:2", "--delete", "env:Preview"], { ...rest, artifacts: { total_count: 2, artifacts: [art(1, "a", 31), art(2, "a", 40)] } });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("| artifact:2 | FAILED: still present |");
+    expect(r.out).toContain("| env:Preview | not attempted |");
+    expect(wlines(r.writes)).toEqual(["WRITE DELETE repos/o/r/actions/artifacts/2"]);
+  });
+
+  test("CLI: a failed write prints FAILED exactly once", () => {
+    const r = cleanupRun(["o/r", "--delete", "artifact:2"], { ...ONE_EACH, artifacts: { ...ONE_EACH.artifacts, __wfail: "gh: boom (HTTP 500)" } });
+    expect(r.status).toBe(1);
+    expect(r.out.match(/FAILED/g)!.length).toBe(1);
+  });
+
   test("CLI: a failed DELETE stops the run: later items and kinds are not attempted, earlier ones are read back", () => {
     const gh = { ...ONE_EACH, artifacts: { ...ONE_EACH.artifacts, __wfail: "gh: boom (HTTP 500)" } };
     const r = cleanupRun(["o/r", "--delete", "cache:11", "--delete", "artifact:2", "--delete", "env:Preview"], gh);
@@ -358,7 +379,7 @@ describe("cleanup.ts deletes", () => {
 
 describe("lib/delete.ts", () => {
   const now = new Date();
-  const base: Input = { slug: "o/r", defaultBranch: "main", now, branches: [], pulls: [], caches: [], artifacts: [], envs: [], keys: [], secrets: [], wf: [] };
+  const base: Input = { slug: "o/r", repoId: 1, defaultBranch: "main", now, branches: [], pulls: [], caches: [], artifacts: [], envs: [], keys: [], secrets: [], wf: [] };
 
   test("secretKey: an environment name keeps every character: \"x\\r\" is not environment x", () => {
     expect(secretKey({ scope: "environment x", name: "S" } as any)).toBe("secret:env:x/S");
@@ -400,7 +421,7 @@ describe("lib/delete.ts", () => {
   });
 
   test("a closed PR from a fork is no evidence about this repo's branch", () => {
-    const p = { number: 1, state: "closed", head: { ref: "x", sha: SHA, repo: { full_name: "someone/r" } } };
+    const p = { number: 1, state: "closed", head: { ref: "x", sha: SHA, repo: { id: 2, full_name: "someone/r" } } };
     expect(candidates({ ...base, branches: [br("x")], pulls: [p] })).toEqual([]);
   });
 

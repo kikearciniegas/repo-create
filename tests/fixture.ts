@@ -51,7 +51,7 @@ jobs:
 `,
 };
 
-export const REPO = { default_branch: "main", name: "r", private: true, owner: { login: "o", type: "Organization" },
+export const REPO = { id: 1, full_name: "o/r", default_branch: "main", name: "r", private: true, owner: { login: "o", type: "Organization" },
   delete_branch_on_merge: true, allow_squash_merge: true, allow_merge_commit: false, allow_rebase_merge: false };
 export const ORG = { plan: { name: "team", seats: 1, filled_seats: 1, private_repos: 999999 }, two_factor_requirement_enabled: true,
   members_can_create_public_repositories: false, members_can_create_private_repositories: true, default_repository_permission: "read" };
