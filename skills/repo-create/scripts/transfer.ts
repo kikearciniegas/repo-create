@@ -20,7 +20,7 @@ const usage = (code: number): never => {
        bun transfer.ts <owner/name> --to <org> --step remotes --id <n>                       # prints commands, writes nothing`);
   process.exit(code);
 };
-const refuse = (msg: string): never => { console.error(`refused, nothing written: ${msg}`); process.exit(2); };
+function refuse(msg: string): never { console.error(`refused, nothing written: ${msg}`); process.exit(2); }
 
 const argv = process.argv.slice(2);
 let slug = "", org = "", step = "", idArg = "", confirm: string | undefined;
@@ -131,6 +131,6 @@ if (!w.ok) { // read by id anyway: the transfer may have been accepted
 }
 const back = readBack(id, inOrg);
 if (back.verdict === "done") { console.log(`${slug} is now in ${org}, read back by id ${id}.\nNext: bun transfer.ts ${slug} --to ${org} --step remotes --id ${id}`); process.exit(0); }
-if (back.verdict === "not yet") { console.log(`accepted, not complete: id ${id}; run \`bun transfer.ts ${slug} --to ${org} --step verify --id ${id}\``); process.exit(3); }
+if (back.verdict === "not yet") { console.log(`accepted, not complete: id ${id}; do not re-run --step transfer, run \`bun transfer.ts ${slug} --to ${org} --step verify --id ${id}\` (again later if it says pending)`); process.exit(3); }
 console.log(`UNVERIFIED: the POST was accepted but the state is unreadable: ${back.ev} (id ${id})`);
 process.exit(1);

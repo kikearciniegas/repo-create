@@ -359,6 +359,14 @@ describe("launch.ts: flip", () => {
     try { const m = t.run(GO); nothing(m, "mkdtemp"); expect(m.out).toContain("scan setup failed"); } finally { chmodSync(t.dir, 0o755); }
   });
 
+  test("25b a failed scan names its reason once: no second `the scan did not complete` gate beside the clone failure", () => {
+    const c = flipSession({}, { source: undefined }).run(GO);
+    expect(c.status).toBe(2);
+    expect(c.writes).toBe("");
+    expect(c.out).toContain("clone failed");
+    expect(c.out).not.toContain("the scan did not complete");
+  });
+
   test("26 after the PATCH: unreadable read-back is UNVERIFIED; a failed PATCH is re-read (public: success, private: FAILED, unreadable: UNVERIFIED); all exit 1 unless public", () => {
     const un = flipSession({ repo: { ...NEW, __after: PUBLIC }, byid: { __err: "gh: Server Error (HTTP 500)" } }).run(GO);
     expect(lines(un.writes)).toEqual([PATCH]);
@@ -372,6 +380,15 @@ describe("launch.ts: flip", () => {
     expect(unk.status).toBe(1); expect(unk.out).toContain("UNVERIFIED");
   });
 
+  test("R5 remotes: the owner typed in another case (O/prod) still finds a clone whose remote is o/r", () => {
+    const s = session(LAUNCH, { repo: { ...NEW } }, { roots: ["@DIR@/code"], alias: { "O/prod": "r" } });
+    writeFileSync(join(s.dir, "gh", "alias.on"), "");
+    const d = join(s.dir, "code", "c"); mkdirSync(d, { recursive: true });
+    git(d, "init", "-q"); git(d, "remote", "add", "origin", "git@github.com:o/r.git");
+    const r = s.run(["O/prod", "--name", "prod", "--step", "remotes", "--from", "r"]);
+    expect(r.status).toBe(0);
+    expect(lines(r.out).filter((l) => l.includes("set-url")).map((l) => l.trim())).toEqual([`git --git-dir=${realpathSync(d)}/.git remote set-url origin git@github.com:O/prod.git`]);
+  });
   test("R4 rename: the owner typed in another case (O/r for o/r): the rename succeeds and reads back, exit 0", () => {
     const s = session(LAUNCH, RENAMING, { alias: { "O/r": "r" } });
     writeFileSync(join(s.dir, "gh", "alias.on"), ""); // the fake answers repos/O/r only through its alias

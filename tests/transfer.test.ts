@@ -162,6 +162,7 @@ describe("transfer.ts: pre-checks, listing, transfer", () => {
     expect(r.status).toBe(3);
     expect(r.out).toContain("not complete");
     expect(r.out).toContain("--step verify --id 1");
+    expect(r.out).toContain("do not re-run --step transfer");
     expect(r.out).not.toMatch(/transferred/i);
     expect(lines(r.writes)).toHaveLength(1);
   });
@@ -305,6 +306,17 @@ describe("transfer.ts: pre-checks, listing, transfer", () => {
     expect(r.out).toContain("other machines: not checked");
     expect(r.writes).toBe("");
     expect(cfg()).toBe(before);
+  });
+
+  test("24b the slug typed in another case (O/r for o/r) still finds the clone whose remote is o/r", () => {
+    const s = session(TRANSFER, { ...OK, byid: { ...IN_ORG }, repo: { ...IN_ORG } }, { roots: ["@DIR@/code"] });
+    const d0 = join(s.dir, "code", "c");
+    mkdirSync(d0, { recursive: true });
+    const d = realpathSync(d0);
+    spawnSync("git", ["-C", d, "init", "-q"]); spawnSync("git", ["-C", d, "remote", "add", "origin", "git@github.com:o/r.git"]);
+    const r = s.run(["O/r", "--to", "org1", "--step", "remotes", "--id", String(REPO.id)]);
+    expect(r.status).toBe(0);
+    expect(lines(r.out).filter((l) => l.includes("set-url")).map((l) => l.trim())).toEqual([`git --git-dir=${d}/.git remote set-url origin git@github.com:org1/r.git`]);
   });
 
   test("25 --step transfer --confirm again after success: already in the org, no second POST", () => {

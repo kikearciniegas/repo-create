@@ -27,7 +27,7 @@ const usage = (code: number): never => {
        bun launch.ts <owner/product> --name <product> --step extras --path <repo-path> [--ref <git-ref>] [--confirm <owner/product>]  # public-only settings via audit -> apply.ts; no --confirm lists them`);
   process.exit(code);
 };
-const refuse = (msg: string): never => { console.error(`refused, nothing written: ${msg}`); process.exit(2); };
+function refuse(msg: string): never { console.error(`refused, nothing written: ${msg}`); process.exit(2); }
 
 const argv = process.argv.slice(2);
 let slug = "", name = "", step = "", from = "", path = "", ref = "", confirm: string | undefined;
@@ -115,7 +115,7 @@ const targetTaken = (): string => {
 
 if (step === "remotes") {
   if (!isNamed) refuse(`${slug} is not named ${name} yet: run --step rename first`);
-  console.log(remotesReport(`${owner}/${from}`, slug));
+  console.log(remotesReport(`${d.owner.login}/${from}`, slug));
   process.exit(0);
 }
 
@@ -133,7 +133,7 @@ if (step === "flip") {
   }
   const sc = mirrorScan(confirm !== undefined);
   const rot = sc.why ? "" : checkRotated(sc.findings, rotated);
-  const refsOk = confirm === undefined ? null : { ok: !sc.why && !sc.moved, why: sc.moved || "the scan did not complete" };
+  const refsOk = confirm === undefined || sc.why ? null : { ok: !sc.moved, why: sc.moved }; // a failed scan is already its own gate
   console.log(`repo-create: launch step flip for ${slug} (private -> public is one-way; nothing is written without --confirm ${slug})\n`);
   console.log(`- private: pass`);
   console.log(`- product-named: ${lead(named)}`);

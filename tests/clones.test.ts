@@ -66,9 +66,17 @@ describe("lib/clones.ts", () => {
     }
   });
 
-  test("C4 non-matches give nothing: another owner, a prefix decoy, a different case, a non-github host", () => {
-    const d = mk({ a: "https://github.com/p/old", b: "https://github.com/o/old-extra", c: "https://github.com/o/OLD", d: "https://gitlab.com/o/old", e: "git@github.com:o/old-extra.git", f: "https://github.com/o/old/x" });
+  test("C4 non-matches give nothing: another owner, a prefix decoy, a non-github host", () => {
+    const d = mk({ a: "https://github.com/p/old", b: "https://github.com/o/old-extra", d: "https://gitlab.com/o/old", e: "git@github.com:o/old-extra.git", f: "https://github.com/o/old/x" });
     expect(remoteCommands([gd(d)], "o/old", "o/new").lines).toEqual([]);
+  });
+
+  test("C4b the slug matches case-insensitively, and the new URL keeps its form", () => {
+    const d = mk({ origin: "https://github.com/o/OLD", up: "git@github.com:O/old.git" });
+    expect(remoteCommands([gd(d)], "o/old", "o/new").lines).toEqual([
+      `git --git-dir=${gd(d)} remote set-url origin https://github.com/o/new`,
+      `git --git-dir=${gd(d)} remote set-url up git@github.com:o/new.git`,
+    ]);
   });
 
   test("C5 a matching pushurl gets --push", () => {
