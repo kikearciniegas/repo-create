@@ -3,10 +3,10 @@
 // `audit.ts --all`: a read-only fleet report. Tests named "CLI:" run the real CLI against the fake gh,
 // which logs every call: read-only is proven from writes.log and calls.log, never from an exit code.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { harness, type Result } from "./fixture";
+import { harness, REPO, type Result } from "./fixture";
 import { drift, stale } from "../skills/repo-create/scripts/lib/fleet.ts";
 
 const ROOT = mkdtempSync(join(tmpdir(), "repo-create-fleet-test-"));
@@ -93,6 +93,22 @@ describe("--all (fleet)", () => {
     expect(ok.out).toContain("40 min outside the listed repos");
     // exactly one Actions Linux row is the 2026-11-08 shape: unreliable even though it is named
     expect(row(fleet(pair()), "a")[MIN]).toBe("?");
+  });
+  test("CLI: plan comes from the first audit that has one, not the first readable", () => {
+    // the owner's plan is unreadable; a is public (no plan inferred there); b is private, so b's audit infers it
+    const r = fleet([{ name: "a", gh: { ...STORE, repo: { ...REPO, name: "a", private: false } } }, { name: "b", gh: { ...STORE } }],
+      { org: { __err: "gh: Not Found (HTTP 404)" } });
+    expect(r.status).toBe(0);
+    expect(r.out).not.toContain("plan unknown");
+    expect(row(r, "a")[MIN]).not.toMatch(/^FAIL/);
+  });
+  test("CLI: an unsafe repo name is FAIL, never cloned, never removed outside the temp dir", () => {
+    const r = fleet(pair(), { repolist: ["a", "b", ".."].map((name) => ({ name, visibility: "PRIVATE", isArchived: false, defaultBranchRef: { name: "main" }, pushedAt: new Date().toISOString(), diskUsage: 100 })) });
+    expect(r.status).toBe(0);
+    expect(row(r, "..").join("|")).toContain("FAIL: invalid repo name");
+    expect(r.calls).not.toContain("repo clone o/..");
+    expect(existsSync(dirname(r.path))).toBe(true); // TMPDIR (the parent of the fleet temp dir) survived
+    expect(row(r, "a")[DRIFT]).toBe("0");
   });
   test("stale: 6 months without a push", () => {
     const now = new Date();

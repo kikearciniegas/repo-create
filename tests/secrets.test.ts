@@ -22,7 +22,7 @@ const wfDir = (...names: string[]) => names.map((n) => ({ name: n, type: "file",
 const EMPTY = {
   secrets: { total_count: 0, secrets: [] }, depsecrets: { total_count: 0, secrets: [] }, orgsecrets: { total_count: 0, secrets: [] },
   envs: { total_count: 0, environments: [] }, envsecrets: { total_count: 0, secrets: [] },
-  contents__github_workflows: [], contents__github_dependabot_yml: NOT_FOUND,
+  contents__github_workflows: [], contents__github_dependabot_yml: NOT_FOUND, contents__github_dependabot_yaml: NOT_FOUND,
 };
 const sec = (name: string, days = 10, extra: Record<string, unknown> = {}) => ({ name, created_at: ago(days), updated_at: ago(days), ...extra });
 const wf = (body: string) => `name: x\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n${body}`;
@@ -97,6 +97,11 @@ describe("secrets.ts", () => {
       contents__github_dependabot_yaml: b64("version: 2\nregistries:\n  r:\n    token: ${{secrets.DEP_YAML}}\n") });
     expect(lineOf(r.out, "DEP_YAML")).toContain("| used |");
     expect(lineOf(r.out, "DEP_NONE")).toContain("| unused |");
+  });
+  test("CLI: 404 on both dependabot files means no file: unused, no unreadable note", () => {
+    const r = secretsRun(["o/r"], { ...EMPTY, depsecrets: { secrets: [sec("DEP_NONE")] } });
+    expect(lineOf(r.out, "DEP_NONE")).toContain("| unused |");
+    expect(r.out).not.toContain("dependabot file unreadable");
   });
   test("CLI: no secret value or file content reaches the output (sentinel)", () => {
     const gh = { ...EMPTY,

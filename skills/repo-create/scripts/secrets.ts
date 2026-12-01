@@ -101,7 +101,7 @@ function inventory(slug: string, isOrg: boolean, branch: string | undefined): In
 const first = (s: string) => s.trim().split("\n")[0] || "failed";
 const FOOTER = [
   "Names only: no value was read or printed.",
-  "used = `secrets.NAME` appears in the default branch's workflow files (Dependabot secrets: also in dependabot.yml). Misses: other branches, consumers outside Actions, environment scoping.",
+  "used = `secrets.NAME` appears in the default branch's workflow files (Dependabot secrets: also in dependabot.yml or .yaml). Misses: other branches, consumers outside Actions, environment scoping.",
   "unknown = a file reads secrets dynamically (`toJSON(secrets)`, `secrets[expr]`, `secrets: inherit` to a remote reusable workflow); never read as unused.",
   "Not inventoried: Codespaces secrets (0 measured; the user-level endpoint is refused with this token).",
   "1Password: every name listed must have its value in 1Password (spec §9). Owner check; not verified here.",
