@@ -128,6 +128,8 @@ export function fleetReport(ownerArg: string): never {
   try {
     for (const r of repos) {
       const slug = `${owner}/${r.name}`, dest = join(tmp, r.name);
+      // dest is removed below: a name like `..` must never reach join()/rmSync
+      if (!/^[\w.-]+$/.test(String(r.name)) || /^\.+$/.test(String(r.name))) { audits.push({ error: "FAIL: invalid repo name" }); lfs.push("FAIL: invalid repo name"); store.push({ cache: "FAIL: invalid repo name", artifacts: "FAIL: invalid repo name" }); continue; }
       if (r.isArchived) { audits.push({ error: "archived" }); lfs.push("-"); store.push({ cache: "-", artifacts: "-" }); continue; }
       store.push(storage(slug));
       try {
@@ -143,7 +145,9 @@ export function fleetReport(ownerArg: string): never {
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 
   const names: string[] = repos.map((r) => r.name);
-  const ok = audits.find((a): a is AuditJson => !("error" in a));
+  // audit.ts infers a plan only on private repos, so prefer the first readable audit that has one
+  const readable = audits.filter((a): a is AuditJson => !("error" in a));
+  const ok = readable.find((a) => a.plan) ?? readable[0];
   const plan = planOf(ok?.plan);
   let minutes = "", warn = "", sp: ReturnType<typeof split> | undefined, fail = "";
   if (!plan) fail = "FAIL: plan unknown";
