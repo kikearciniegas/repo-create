@@ -5,17 +5,21 @@ import { ghGet, type GhRes } from "./gh.ts";
 import { judge, refs, type Item, type Section } from "./secrets.ts";
 
 export const msgOf = (r: Extract<GhRes, { ok: false }>) => r.kind === "blocked" ? "blocked by plan" : `FAIL: ${r.msg}`;
-/** A paged list endpoint: every item of `key`, or the refusal. */
+const MAX_PAGES = 200; // 20,000 items: past it the answer is an error, never a silently truncated list
+/** A paged list endpoint: every item of `key` (`""` = the answer is the array itself), or the refusal.
+ *  Stops on an empty page, or at `total_count` when the endpoint gives one; never runs past MAX_PAGES. */
 export function list(path: string, key: string): { ok: true; items: any[] } | Extract<GhRes, { ok: false }> {
   const items: any[] = [];
-  for (let page = 1; ; page++) {
+  for (let page = 1; page <= MAX_PAGES; page++) {
     const r = ghGet(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
     if (!r.ok) return r;
-    const a = r.data?.[key];
+    const a = key ? r.data?.[key] : r.data;
     if (!Array.isArray(a)) return { ok: false, kind: "error", msg: `gh api ${path}: unexpected answer` };
     items.push(...a);
-    if (!a.length || items.length >= (r.data.total_count ?? items.length)) return { ok: true, items };
+    const total = key ? r.data.total_count : undefined;
+    if (!a.length || (typeof total === "number" && items.length >= total)) return { ok: true, items };
   }
+  return { ok: false, kind: "error", msg: `gh api ${path}: more than ${MAX_PAGES} pages` };
 }
 /** A file's text through the contents API; null = 404 (absent), a string error otherwise. */
 export function file(slug: string, path: string, q: string): { text: string } | null | { err: string } {
