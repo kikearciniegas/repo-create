@@ -56,7 +56,7 @@ const id = d?.id;
 if (typeof id !== "number") refuse(`cannot read the id of ${slug}`);
 const guard = slugGuard(slug, d);
 if (guard) refuse(guard);
-const isNamed = String(d.name).toLowerCase() === name.toLowerCase();
+const isNamed = d.name === name; // exact: a case-only change (Prod -> prod) is a real rename
 const target = `${owner}/${name}`;
 
 const KEEP = /^refs\/(heads\/|tags\/|pull\/\d+\/head$)/;
@@ -89,7 +89,8 @@ const mirrorScan = (checkRefs: boolean): { why: string; findings: Finding[]; mov
 /** "" when the product name is free under the owner; else why not. A 404 is "no repo visible to this token", which the PATCH itself re-checks. */
 const targetTaken = (): string => {
   const t = ghGet(`repos/${target}`);
-  return t.ok ? `${target} already exists` : t.kind === "missing" ? "" : `cannot read ${target}: ${t.msg.split("\n")[0]}`;
+  return t.ok ? (t.data?.id === id ? "" : `${target} already exists`) : // this repo's own id: the name is its own (a case-only rename)
+     t.kind === "missing" ? "" : `cannot read ${target}: ${t.msg.split("\n")[0]}`;
 };
 
 if (step === "remotes") {
@@ -144,7 +145,7 @@ if (step === "rename") {
   const argvW = ["api", "-X", "PATCH", `repos/${slug}`, "-f", `name=${name}`];
   const w = apiWrite(argvW);
   if (!w.ok) { console.log(`FAILED: ${w.err}`); process.exit(1); }
-  const back = readBack(id, (x) => String(x?.full_name).toLowerCase() === target.toLowerCase());
+  const back = readBack(id, (x) => x?.full_name === target);
   if (back.verdict === "done") {
     console.log(`renamed ${slug} to ${target}, read back by id.\nNext: bun launch.ts ${target} --name ${name} --step remotes --from ${now}`);
     process.exit(0);

@@ -258,4 +258,40 @@ describe("launch.ts: flip", () => {
     expect(r.status).toBe(1);
     expect(r.out).toContain("FAILED");
   });
+
+  test("21 rename: the PATCH exits 0 but the by-id read-back fails: UNVERIFIED, exit 1, the PATCH is logged", () => {
+    const r = launchRun(["o/r", "--name", "prod", "--step", "rename", "--confirm", "o/r"], { repo: { ...REPO, __after: NEW }, byid: { __err: "gh: Bad Gateway (HTTP 502)" } });
+    expect(lines(r.writes)).toEqual(["WRITE PATCH repos/o/r -f name=prod"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("UNVERIFIED");
+    expect(r.out).toContain("HTTP 502");
+  });
+
+  // a case-only rename: the slug is o/Prod, GitHub answers it (the alias is switched on by hand), --name is prod
+  const caseOnly = (target?: object, applied = true) => {
+    const old = { ...REPO, name: "Prod", full_name: "o/Prod" };
+    const s = session(LAUNCH, applied ? { repo: { ...old, __after: NEW }, byid: { ...old, __after: NEW } } : { repo: old, byid: old }, { alias: { "o/Prod": "r" } });
+    writeFileSync(join(s.dir, "gh", "alias.on"), "");
+    if (target) { mkdirSync(join(s.dir, "gh", "prod")); writeFileSync(join(s.dir, "gh", "prod", "repo.json"), JSON.stringify(target)); }
+    return s.run(["o/Prod", "--name", "prod", "--step", "rename", "--confirm", "o/Prod"]);
+  };
+
+  test("22 a case-only rename (Prod -> prod) is written, not reported as already renamed", () => {
+    const r = caseOnly();
+    expect(r.out).not.toContain("already renamed");
+    expect(lines(r.writes)).toEqual(["WRITE PATCH repos/o/Prod -f name=prod"]);
+    const noop = caseOnly(undefined, false); // the PATCH changed nothing: o/Prod is not o/prod, so the read-back must say FAILED
+    expect(noop.status).toBe(1);
+    expect(noop.out).toContain("FAILED");
+  });
+
+  test("23 the target name answering with THIS repo's id (a redirect from the old name) is not 'already exists'; another id still is", () => {
+    const same = caseOnly({ ...REPO, name: "Prod", full_name: "o/Prod" });
+    expect(same.out).not.toContain("already exists");
+    expect(lines(same.writes)).toEqual(["WRITE PATCH repos/o/Prod -f name=prod"]);
+    expect(same.status).toBe(0);
+    const other = caseOnly({ ...REPO, id: 9, name: "prod", full_name: "o/prod" });
+    expect(other.status).toBe(2);
+    expect(other.writes).toBe("");
+  });
 });
