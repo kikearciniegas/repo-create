@@ -5,6 +5,7 @@
 // --step it lists the state of every step (read-only). `remotes` only PRINTS commands. Writes go through `gh api -X` only.
 // Exit 0 = a listing was printed, or the write read back as wanted (also "already so"); 1 = a write was attempted and failed or
 // did not read back (FAILED, UNVERIFIED); 2 = nothing was written (usage, refusal, an unreadable precondition).
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,8 +64,9 @@ const KEEP = /^refs\/(heads\/|tags\/|pull\/\d+\/head$)/;
 /** Mirror-clone the repo, scan it, and (when asked) compare its heads, tags and PR heads with what the remote lists now; the temp dir
  *  is removed whatever happens. `why` = the scan did not complete; `moved` = a ref differs from the remote. */
 const mirrorScan = (checkRefs: boolean): { why: string; findings: Finding[]; moved: string } => {
-  const tmp = mkdtempSync(join(tmpdir(), "repo-create-launch-"));
+  let tmp = "";
   try {
+    tmp = mkdtempSync(join(tmpdir(), "repo-create-launch-"));
     const m = join(tmp, "mirror");
     const c = run("gh", ["repo", "clone", slug, m, "--", "--mirror"]);
     if (!c.ok) return { why: `clone failed: ${c.err.trim().split("\n")[0]}`, findings: [], moved: "" };
@@ -73,7 +75,10 @@ const mirrorScan = (checkRefs: boolean): { why: string; findings: Finding[]; mov
     let moved = "";
     if (checkRefs) {
       const mine = run("git", ["-C", m, "for-each-ref", "--format=%(objectname) %(refname)"]);
-      const theirs = run("git", ["-C", m, "ls-remote", "origin"]);
+      // the mirror's origin is a plain https URL: gh supplies the credential, and git must never wait on a prompt
+      const g = spawnSync("git", ["-C", m, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "ls-remote", "origin"],
+        { encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+      const theirs = { ok: g.status === 0, out: g.stdout ?? "", err: (g.stderr ?? "") + (g.error ? String(g.error) : "") };
       if (!mine.ok || !theirs.ok) moved = `cannot compare refs: ${(mine.ok ? theirs : mine).err.trim().split("\n")[0]}`;
       else {
         const norm = (t: string) => t.split("\n").map((l) => l.replace("\t", " ")).filter((l) => KEEP.test(l.split(" ")[1] ?? "") && !l.endsWith("^{}"));
@@ -83,7 +88,8 @@ const mirrorScan = (checkRefs: boolean): { why: string; findings: Finding[]; mov
       }
     }
     return { why: "", findings: s.verdict === "findings" ? s.findings : [], moved };
-  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  } catch (e) { return { why: `scan setup failed: ${(e as Error).message}`, findings: [], moved: "" };
+  } finally { try { if (tmp) rmSync(tmp, { recursive: true, force: true }); } catch { /* a temp dir that cannot be removed is not a reason to crash */ } }
 };
 
 /** "" when the product name is free under the owner; else why not. A 404 is "no repo visible to this token", which the PATCH itself re-checks. */
@@ -108,8 +114,8 @@ if (step === "flip") {
   let sec = { ok: false, why: "no SECURITY.md at SECURITY.md, .github/SECURITY.md or docs/SECURITY.md" }, found = "";
   for (const f of ["SECURITY.md", ".github/SECURITY.md", "docs/SECURITY.md"]) {
     const g = ghGet(`repos/${slug}/contents/${f}`);
-    if (g.ok) { found = f; sec = { ok: true, why: "" }; break; }
-    if (g.kind !== "missing") { sec = { ok: false, why: `cannot read ${f}: ${g.msg.split("\n")[0]}` }; break; }
+    if (g.ok && !Array.isArray(g.data) && g.data?.type === "file") { found = f; sec = { ok: true, why: "" }; break; }
+    if (!g.ok && g.kind !== "missing") { sec = { ok: false, why: `cannot read ${f}: ${g.msg.split("\n")[0]}` }; break; }
   }
   const sc = mirrorScan(confirm !== undefined);
   const rot = sc.why ? "" : checkRotated(sc.findings, rotated);
@@ -127,9 +133,10 @@ if (step === "flip") {
   if (confirm === undefined) { console.log(bad.length ? `\nWould refuse; fix the above, then run with --confirm ${slug}.` : `\nAll gates pass. Run with --confirm ${slug} to flip.`); process.exit(0); }
   if (bad.length) refuse(bad.join("; "));
   const w = apiWrite(["api", "-X", "PATCH", `repos/${slug}`, "-f", "visibility=public"]);
-  if (!w.ok) { console.log(`FAILED: ${w.err}`); process.exit(1); }
-  const back = readBack(id, (x) => x?.private === false);
-  if (back.verdict === "done") { console.log(`${slug} is now public, read back by id.\nNext: bun launch.ts ${slug} --name ${name} --step extras`); process.exit(0); }
+  const back = readBack(id, (x) => x?.private === false); // also after a failed PATCH: the write may have landed
+  if (!w.ok && back.verdict === "not yet") { console.log(`FAILED: ${w.err}`); process.exit(1); }
+  if (!w.ok && back.verdict === "unknown") { console.log(`UNVERIFIED: the PATCH failed (${w.err}) and the state is unreadable: ${back.ev}`); process.exit(1); }
+  if (back.verdict === "done") { console.log(`${slug} is now public, read back by id.${w.ok ? "" : ` (the PATCH reported: ${w.err})`}\nNext: bun launch.ts ${slug} --name ${name} --step extras`); process.exit(0); }
   console.log(back.verdict === "unknown" ? `UNVERIFIED: ${back.ev}` : `FAILED: the PATCH exited 0 but ${slug} is not public (${back.ev})`);
   process.exit(1);
 }
