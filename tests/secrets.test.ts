@@ -122,6 +122,36 @@ describe("secrets.ts", () => {
       expect(r.out).toContain("VERCEL_TOKEN");
     }
   });
+  describe("--all on an organization", () => {
+    const repolist = [{ name: "r", isArchived: false, defaultBranchRef: { name: "main" } }];
+    const orgGh = (extra: Record<string, unknown> = {}) => ({ ...EMPTY, whois: { type: "Organization" }, repolist,
+      orgactsecrets: { secrets: [sec("ORG_USED"), sec("ORG_NONE")] }, orgdepsecrets: { secrets: [] },
+      contents__github_workflows: wfDir("x.yml"), contents__github_workflows_x_yml: b64(wf(step("secrets.ORG_USED"))), ...extra });
+    const noOrgFetch = (calls: string) => expect(calls).not.toContain("repos/o/r/actions/organization-secrets"); // 3a Ruling 13
+    test("CLI: an org secret referenced in a repo is used; one referenced nowhere is unused (every repo readable)", () => {
+      const r = secretsRun(["--all", "--owner", "o"], orgGh());
+      expect(r.status).toBe(0);
+      expect(lineOf(r.out, "ORG_USED")).toContain("| used |");
+      expect(lineOf(r.out, "ORG_NONE")).toContain("| unused |");
+      noOrgFetch(r.calls);
+    });
+    test("CLI: an unreadable repo's workflows make every org verdict unknown, with the note", () => {
+      const r = secretsRun(["--all", "--owner", "o"], orgGh({ contents__github_workflows: { __err: "gh: boom (HTTP 500)" } }));
+      expect(r.status).toBe(0);
+      for (const n of ["ORG_USED", "ORG_NONE"]) expect(lineOf(r.out, n)).toContain("| unknown (files unreadable) |");
+      expect(r.out).toContain("workflows unreadable in: r; org secret use is unknown");
+      noOrgFetch(r.calls);
+    });
+    test("CLI: a repo list cut at 1000 makes every org verdict unknown, never unused", () => {
+      // every entry is "r": the fake serves only that name, so all 1000 stay readable (the verdict must come from the cut)
+      const many = Array.from({ length: 1000 }, () => ({ name: "r", isArchived: false, defaultBranchRef: { name: "main" } }));
+      const r = secretsRun(["--all", "--owner", "o"], orgGh({ repolist: many }));
+      expect(r.status).toBe(0);
+      expect(r.out).toContain("the list was cut at 1000: more may exist");
+      for (const n of ["ORG_USED", "ORG_NONE"]) expect(lineOf(r.out, n)).toContain("unknown (list cut at 1000)");
+      expect(r.out).not.toContain("| unused |");
+    }, 120_000);
+  });
   test("CLI: no arguments, a bad slug, --all with a repo: exit 2", () => {
     expect(secretsRun([]).status).toBe(2);
     expect(secretsRun(["not a slug"]).status).toBe(2);
