@@ -25,6 +25,7 @@ ln -s "$PWD/skills/repo-create" ~/.claude/skills/repo-create
 | `skills/repo-create/hooks/trigger.sh` | PreToolUse reminder: repository create / settings actions → POLICY.md + the audit, once per session per repo |
 | `skills/repo-create/scripts/audit.ts` | the audit (`bun`); `--json` for apply; parts in `scripts/lib/` (`gh.ts`, `plans.ts`, `owner.ts`, `deploy.ts`, `hooks.ts`) |
 | `skills/repo-create/scripts/apply.ts` | the proposal table (`--propose`) and the approved writes with read-back (`--rows`); pure parts in `lib/apply.ts`, `lib/proposal.ts` |
+| `skills/repo-create/scripts/secrets.ts` | read-only secret-name inventory of one repo or every repo of an owner; pure parts in `lib/secrets.ts` |
 | `skills/repo-create/scripts/scan.ts` | read-only stack detection of a working tree |
 | `skills/repo-create/scripts/starter.ts` | a new repo's starter files, each written only when absent; copied from `templates/` |
 | `skills/repo-create/scripts/local-setup.ts` | a clone's gitleaks pre-commit line and repo-local noreply email; prints the Synology Drive exclusions |
@@ -39,11 +40,22 @@ ln -s "$PWD/skills/repo-create" ~/.claude/skills/repo-create
 ```sh
 bun ~/.claude/skills/repo-create/scripts/audit.ts <repo-path> [--ref <ref>] [--repo <owner/name>] [--strict]
 bun ~/.claude/skills/repo-create/scripts/audit.ts --owner <login>    # before creating a repo
+bun ~/.claude/skills/repo-create/scripts/audit.ts --all [--owner <login>]    # the whole fleet
 ```
 
 Reads repository and organization settings, plan and protection through
 `gh api` GETs; writes nothing. Every fix is printed as a suggested command,
 never run. Unknown is FAIL. Exit 0 unless `--strict` and something FAILED (exit 1); exit 2 when the ref cannot be read or `--repo` is not `owner/name`.
+
+## Fleet and secrets
+
+```sh
+bun ~/.claude/skills/repo-create/scripts/audit.ts --all [--owner <login>]
+bun ~/.claude/skills/repo-create/scripts/secrets.ts <owner/name>
+bun ~/.claude/skills/repo-create/scripts/secrets.ts --all [--owner <login>]
+```
+
+Both are read-only. `audit.ts --all` prints one table with a row per repo (drift, cache, artifacts, LFS, minutes) and lists stale repos (no push in 6 months, a choice). `secrets.ts` prints secret names only, never values: last-updated date, used or unused in the workflows, and a rotate mark after 365 days (a choice). `audit.ts --all` uses temporary clones and deletes them. Exit 0 means a report was printed; exit 2 is a usage error, an unreadable owner or an unreadable repo.
 
 ## Apply and the new-repo scripts
 

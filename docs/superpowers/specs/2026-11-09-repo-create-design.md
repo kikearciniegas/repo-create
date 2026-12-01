@@ -129,3 +129,15 @@ File layout inside the skill; how the proposal table is rendered; the exact rand
 - Dependabot: `dependabot.yml` checks stay in ci-flow; the two repo settings (alerts, security updates) move.
 - `plan-minutes` (account quota and budget) moves; per-job billed minutes stay in ci-flow.
 - The product name chosen while a random name is in use is recorded where the owner chooses at runtime, never in the repo.
+
+## Amendments (2026-11-30, plan 3a)
+
+Recorded after building `audit.ts --all` and `secrets.ts`. Each one changes how a line above reads.
+
+- **Temp clones (§3).** "Never" for the fleet and secrets modes means never a write to GitHub. `audit.ts --all` makes a temporary clone of each repo, because the audit reads the tree through git, and deletes it at the end. DECIDED by the owner, 2026-11-30.
+- **CLI (§3).** The fleet mode is `audit.ts --all [--owner <login>]`. `--audit` is prose routing, not a flag of the script. The secrets mode is `secrets.ts <owner/name>` or `secrets.ts --all`.
+- **Billing split (§7).** The per-repo minutes split is judged on every run. A single Actions Linux row reads "split unreliable"; more rows with repository names show per-repo minutes. Measured on 2026-11-30, every row carried a repository name.
+- **LFS (§7).** No per-repo LFS endpoint is known, so the fleet reports only whether LFS is in use (the root `.gitattributes` has `filter=lfs`). LFS storage is "not reported".
+- **1Password (§3).** Which secrets belong in 1Password cannot be observed from GitHub. The report says so and leaves it as an owner check.
+- **Dependabot secrets.** They are judged against the workflow files and `dependabot.yml`, because GitHub exposes them to Dependabot-triggered workflows. A false "unused" is the dangerous error, since plan 3b's `--cleanup` will act on it.
+- **Codespaces.** Codespaces secrets are out of the inventory (none measured; the user-level endpoint is refused with this token).
