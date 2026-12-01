@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { harness } from "./fixture";
-import { ARTIFACT_DAYS, candidates, delArgv, parseKey, readback, refuse, type Input } from "../skills/repo-create/scripts/lib/delete.ts";
+import { ARTIFACT_DAYS, candidates, delArgv, parseKey, readback, refuse, secretKey, type Input } from "../skills/repo-create/scripts/lib/delete.ts";
 
 const ROOT = mkdtempSync(join(tmpdir(), "repo-create-cleanup-test-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -359,6 +359,11 @@ describe("cleanup.ts deletes", () => {
 describe("lib/delete.ts", () => {
   const now = new Date();
   const base: Input = { slug: "o/r", defaultBranch: "main", now, branches: [], pulls: [], caches: [], artifacts: [], envs: [], keys: [], secrets: [], wf: [] };
+
+  test("secretKey: an environment name keeps every character: \"x\\r\" is not environment x", () => {
+    expect(secretKey({ scope: "environment x", name: "S" } as any)).toBe("secret:env:x/S");
+    expect(secretKey({ scope: "environment x\r", name: "S" } as any)).not.toBe("secret:env:x/S");
+  });
 
   test("parseKey: one parser for every kind, and only the printed shapes", () => {
     expect(parseKey("branch:feat/x")).toEqual({ kind: "branch", id: "feat/x" });

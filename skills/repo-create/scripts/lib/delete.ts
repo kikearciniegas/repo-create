@@ -57,10 +57,10 @@ export function envUse(wf: Files): { names: Set<string> } | { unknown: string } 
   return { names };
 }
 
+const ENV_PREFIX = "environment "; // how secrets.ts words an environment scope
 /** The D1 key of a secret in a deletable scope (repo, Dependabot, environment); null for org and anything else. */
 function secretId(s: Item): string | null {
-  const env = /^environment (.+)/.exec(s.scope);
-  const sc = s.scope === "repo" || s.scope === "dependabot" ? s.scope : env ? `env:${env[1]}` : null;
+  const sc = s.scope === "repo" || s.scope === "dependabot" ? s.scope : /^environment .+/.test(s.scope) ? `env:${s.scope.slice(ENV_PREFIX.length)}` : null;
   return sc && `${sc}/${s.name}`;
 }
 export function secretKey(s: Item): string | null {
@@ -156,7 +156,7 @@ export function candidates(i: Input): Cand[] {
   if (ok(i.secrets)) for (const s of i.secrets) {
     if (s.used !== "unused") continue; // unknown (...) and org scopes are never candidates
     const id = secretId(s);
-    if (id) add("secret", id,`updated ${s.updated ? ymd(s.updated) : "?"}`, "not referenced by the default branch's workflows");
+    if (id) add("secret", id, `updated ${s.updated ? ymd(s.updated) : "?"}`, "not referenced by the default branch's workflows");
   }
   return out;
 }
