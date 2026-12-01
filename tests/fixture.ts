@@ -142,9 +142,10 @@ case "$p" in
   orgs/o/actions/secrets*) f=orgactsecrets ;;
   orgs/o/dependabot/secrets*) f=orgdepsecrets ;;
   repos/o/r/rules/branches/*) f=rules ;;
-  orgs/o/settings/billing/budgets) f=budgets ;;
+  orgs/*/settings/billing/budgets) f=budgets ;;
   */settings/billing/usage*) f=usage ;;
   orgs/o) f=org ;;
+  orgs/*) case "$p" in orgs/*/*) nf ;; esac; f=org ;; # another org (a transfer's destination): its plan
   users/o) f=whois ;;
   user) f=user ;;
   */protection) f=protection ;;
