@@ -29,7 +29,7 @@ const br = (name: string, sha = SHA, prot = false) => ({ name, protected: prot, 
 const pr = (number: number, ref: string, state: "open" | "closed", sha = SHA) => ({ number, state, head: { ref, sha } });
 const art = (id: number, name: string, days: number, extra: Record<string, unknown> = {}) => ({ id, name, size_in_bytes: 10, expired: false, created_at: ago(days), ...extra });
 const cache = (id: number, ref: string) => ({ id, ref, key: `k${id}`, size_in_bytes: 5, last_accessed_at: ago(1) });
-const keysOf = (out: string) => out.split("\n").filter((l) => l.startsWith("| ")).map((l) => l.split(" | ")[0].slice(2));
+const keysOf = (out: string) => out.split("Listed, never candidates")[0].split("\n").filter((l) => l.startsWith("| ")).map((l) => l.split(" | ")[0].slice(2));
 const CALL = /^(api [^ ]+|repo list .*)$/;
 const wfWith = (envLine: string) => ({
   contents__github_workflows: [{ name: "d.yml", type: "file", path: ".github/workflows/d.yml" }],
@@ -59,7 +59,7 @@ describe("cleanup.ts", () => {
       branches: [br("feat/x"), br("reused"), br("open-pr"), br("both"), br("main"), br("prot", SHA, true), br("nopr")],
       pulls: [pr(1, "feat/x", "closed"), pr(2, "reused", "closed", OTHER), pr(3, "open-pr", "open"), pr(4, "both", "closed"), pr(5, "both", "open"), pr(6, "main", "closed"), pr(7, "prot", "closed")] });
     expect(r.status).toBe(0);
-    expect(keysOf(r.out).filter((k) => k.startsWith("branch:"))).toEqual(["branch:feat/x", "branch:nopr"]);
+    expect(keysOf(r.out).filter((k) => k.startsWith("branch:"))).toEqual(["branch:feat/x"]);
     expect(r.out).toMatch(/\| branch:nopr \| unknown \|/); // PR-less: listed, not a candidate (its date is unreadable here)
     expect(r.out).toContain("- branch: 1");
   });
