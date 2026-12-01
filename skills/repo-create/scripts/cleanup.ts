@@ -3,14 +3,15 @@
 // `cleanup.ts <owner/name>`: lists the deletion candidates of one repo (stale branches, per-PR caches, old artifacts,
 // unused environments, orphan deploy keys, unused secrets), read-only. `--delete <key>` and `--delete-all <kind>=<N>`
 // name what to delete; candidates are recomputed at that moment and anything not a live candidate refuses the whole run.
-// Exit 0 = a listing was printed; 2 = nothing written (usage, refusal, unreadable repo).
+// Exit 0 = a listing was printed, or every written item read back gone; 1 = a write was attempted and failed or did not
+// read back gone (the rest print `not attempted`); 2 = nothing written (usage, refusal, unreadable repo).
 import { spawnSync } from "node:child_process";
 import { ghGet } from "./lib/gh.ts";
 import { candidates, delArgv, envUse, KINDS, noPr, others, parseKey, readback, refuse, secretKey, unreadable, unusedEnvs, type Cand, type Kind, type Src } from "./lib/delete.ts";
 import { inventory, list, msgOf } from "./lib/inventory.ts";
 
 const usage = (code: number): never => {
-  console.error("usage: bun cleanup.ts <owner/name>                      # list candidates (read-only)\n       bun cleanup.ts <owner/name> --delete <kind:id>...   # keys exactly as listed\n       bun cleanup.ts <owner/name> --delete-all <kind>=<N> # N = the live candidate count of that kind");
+  console.error("usage: bun cleanup.ts <owner/name>                      # list candidates (read-only)\n       bun cleanup.ts <owner/name> --delete <key> [--delete <key>]...   # keys exactly as listed, one per flag\n       bun cleanup.ts <owner/name> --delete-all <kind>=<N> # N = the live candidate count of that kind");
   process.exit(code);
 };
 const argv = process.argv.slice(2);

@@ -63,7 +63,7 @@ Both are read-only. `audit.ts --all` prints one table with a row per repo (drift
 
 ```sh
 bun ~/.claude/skills/repo-create/scripts/cleanup.ts <owner/name>                       # list candidates, read-only
-bun ~/.claude/skills/repo-create/scripts/cleanup.ts <owner/name> --delete <kind:id>...   # keys exactly as listed
+bun ~/.claude/skills/repo-create/scripts/cleanup.ts <owner/name> --delete <key> [--delete <key>]...   # keys exactly as listed
 bun ~/.claude/skills/repo-create/scripts/cleanup.ts <owner/name> --delete-all <kind>=<N> # N = the live candidate count
 bun ~/.claude/skills/repo-create/scripts/archive.ts <owner/name> --step <keys|secrets|envs|hooks|actions|archive>
 bun ~/.claude/skills/repo-create/scripts/archive.ts <owner/name> --step <step> --confirm <owner/name>
