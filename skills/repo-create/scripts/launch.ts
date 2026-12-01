@@ -152,7 +152,7 @@ if (step === "rename") {
   const argvW = ["api", "-X", "PATCH", `repos/${slug}`, "-f", `name=${name}`];
   const w = apiWrite(argvW);
   if (!w.ok) { console.log(`FAILED: ${w.err}`); process.exit(1); }
-  const back = readBack(id, (x) => x?.full_name === target);
+  const back = readBack(id, (x) => x?.name === name);
   if (back.verdict === "done") {
     console.log(`renamed ${slug} to ${target}, read back by id.\nNext: bun launch.ts ${target} --name ${name} --step remotes --from ${now}`);
     process.exit(0);

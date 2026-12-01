@@ -342,4 +342,13 @@ exec ${Bun.which("git")} "$@"
     const unk = flipSession({ repo: { ...NEW, __wfail: fail }, byid: { __err: "gh: Server Error (HTTP 500)" } }).run(GO);
     expect(unk.status).toBe(1); expect(unk.out).toContain("UNVERIFIED");
   });
+
+  test("R4 rename: the owner typed in another case (O/r for o/r): the rename succeeds and reads back, exit 0", () => {
+    const s = session(LAUNCH, RENAMING, { alias: { "O/r": "r" } });
+    writeFileSync(join(s.dir, "gh", "alias.on"), ""); // the fake answers repos/O/r only through its alias
+    const r = s.run(["O/r", "--name", "prod", "--step", "rename", "--confirm", "O/r"]);
+    expect(lines(r.writes)).toEqual(["WRITE PATCH repos/O/r -f name=prod"]);
+    expect(r.out).not.toContain("FAILED");
+    expect(r.status).toBe(0);
+  });
 });
