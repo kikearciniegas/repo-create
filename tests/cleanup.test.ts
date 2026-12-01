@@ -220,6 +220,30 @@ describe("cleanup.ts deletes", () => {
     expect(wlines(cleanupRun(["o/r", "--delete-all", "artifact=2"], two).writes)).toEqual(["WRITE DELETE repos/o/r/actions/artifacts/2"]);
   });
 
+  test("CLI: a kind whose source is unreadable refuses --delete-all <kind>=0 and named keys, nothing written", () => {
+    const wfBad = { ...ONE_EACH, contents__github_workflows: { __err: "gh: Server Error (HTTP 500)" } };
+    for (const args of [["--delete-all", "env=0"], ["--delete-all", "secret=0"], ["--delete", "env:Preview"]]) {
+      const r = cleanupRun(["o/r", ...args], wfBad);
+      expect(r.status).toBe(2);
+      expect(r.out).toContain("unreadable");
+      expect(r.writes).toBe("");
+    }
+    const keysBad = cleanupRun(["o/r", "--delete-all", "key=0"], { ...ONE_EACH, keys: { __err: "gh: Server Error (HTTP 500)" } });
+    expect(keysBad.status).toBe(2);
+    expect(keysBad.writes).toBe("");
+    // control: the same request with everything readable goes through (exit 0, empty set)
+    expect(cleanupRun(["o/r", "--delete-all", "env=1"], ONE_EACH).status).toBe(0);
+    expect(cleanupRun(["o/r", "--delete-all", "key=1"], ONE_EACH).status).toBe(0);
+  });
+
+  test("CLI: the same key named twice is one DELETE", () => {
+    const r = cleanupRun(["o/r", "--delete", "artifact:2", "--delete", "artifact:2"], ONE_EACH);
+    expect(r.status).toBe(0);
+    expect(wlines(r.writes)).toEqual(["WRITE DELETE repos/o/r/actions/artifacts/2"]);
+    const both = cleanupRun(["o/r", "--delete", "artifact:2", "--delete-all", "artifact=1"], ONE_EACH);
+    expect(wlines(both.writes)).toEqual(["WRITE DELETE repos/o/r/actions/artifacts/2"]);
+  });
+
   test("CLI: read-back is UNVERIFIED when the collection cannot be re-read, exit 1", () => {
     const { artifacts, ...rest } = ONE_EACH;
     const r = cleanupRun(["o/r", "--delete", "artifact:2"], { ...rest, artifacts: { total_count: 2, artifacts: [art(1, "a", 31), art(2, "a", 40)], __after: { __err: "x" } } });

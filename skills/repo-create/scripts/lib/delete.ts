@@ -133,16 +133,32 @@ export function candidates(i: Input): Cand[] {
   return out;
 }
 
-/** "" when every named key is a live candidate and every `kind=N` count equals the live count of that kind; else why not. */
-export function refuse(named: string[], live: Cand[], all: [Kind, number][] = []): string {
+/** Per kind, why its candidates cannot be known (an unreadable source), so "0 candidates" there means nothing. */
+export function unreadable(i: Input): Partial<Record<Kind, string>> {
+  const out: Partial<Record<Kind, string>> = {};
+  const why = (...s: Src<any>[]) => s.map((x) => (ok(x) ? "" : x.err)).find(Boolean);
+  const wf = "err" in i.wf ? `workflows: ${i.wf.err}` : "";
+  const set = (k: Kind, w: string | undefined) => { if (w) out[k] = w; };
+  set("branch", why(i.branches, i.pulls)); set("cache", why(i.caches, i.pulls)); set("artifact", why(i.artifacts));
+  set("env", why(i.envs) || wf || (() => { const u = envUse(i.wf); return "unknown" in u ? u.unknown : ""; })());
+  set("key", why(i.keys)); set("secret", why(i.secrets) || wf);
+  return out;
+}
+
+/** "" when every named key is a live candidate and every `kind=N` count equals the live count of that kind; else why not.
+ *  A kind in `blind` (unreadable source) refuses every request that names it, `kind=0` included. */
+export function refuse(named: string[], live: Cand[], all: [Kind, number][] = [], blind: Partial<Record<Kind, string>> = {}): string {
   const keys = new Set(live.map((c) => c.key)), bad: string[] = [];
   for (const n of named) {
-    if (!parseKey(n)) bad.push(`${n} (not a key)`);
+    const k = parseKey(n);
+    if (!k) bad.push(`${n} (not a key)`);
+    else if (blind[k.kind]) bad.push(`${n} (${k.kind} source unreadable: ${blind[k.kind]})`);
     else if (!keys.has(n)) bad.push(`${n} (not a current candidate)`);
   }
   for (const [k, n] of all) {
     const have = live.filter((c) => c.kind === k).length;
-    if (n !== have) bad.push(`${k}=${n} (live count is ${have})`);
+    if (blind[k]) bad.push(`${k}=${n} (${k} source unreadable: ${blind[k]})`);
+    else if (n !== have) bad.push(`${k}=${n} (live count is ${have})`);
   }
   return bad.join(", ");
 }

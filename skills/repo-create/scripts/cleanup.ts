@@ -6,7 +6,7 @@
 // Exit 0 = a listing was printed; 2 = nothing written (usage, refusal, unreadable repo).
 import { spawnSync } from "node:child_process";
 import { ghGet } from "./lib/gh.ts";
-import { candidates, delArgv, envUse, KINDS, noPr, others, parseKey, readback, refuse, secretKey, type Cand, type Kind, type Src } from "./lib/delete.ts";
+import { candidates, delArgv, envUse, KINDS, noPr, others, parseKey, readback, refuse, secretKey, unreadable, type Cand, type Kind, type Src } from "./lib/delete.ts";
 import { inventory, list, msgOf } from "./lib/inventory.ts";
 
 const usage = (code: number): never => {
@@ -64,7 +64,7 @@ const rest = others({ ...input, dates });
 
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 if (named.length || all.length) {
-  const why = refuse(named, live, all);
+  const why = refuse(named, live, all, unreadable(input));
   if (why) { console.error(`refused, nothing written: ${why}`); process.exit(2); }
   // From here on something may be written: every outcome exits 0 or 1, never 2.
   const todo = [...new Set([...named, ...all.flatMap(([k]) => live.filter((c) => c.kind === k).map((c) => c.key))])];
