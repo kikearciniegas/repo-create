@@ -4,8 +4,9 @@
 // unused environments, orphan deploy keys, unused secrets), read-only. `--delete <key>` and `--delete-all <kind>=<N>`
 // name what to delete; candidates are recomputed at that moment and anything not a live candidate refuses the whole run.
 // Exit 0 = a listing was printed; 2 = nothing written (usage, refusal, unreadable repo).
+import { spawnSync } from "node:child_process";
 import { ghGet } from "./lib/gh.ts";
-import { candidates, envUse, KINDS, noPr, others, refuse, type Cand, type Kind, type Src } from "./lib/delete.ts";
+import { candidates, delArgv, envUse, KINDS, noPr, others, parseKey, readback, refuse, secretKey, type Cand, type Kind, type Src } from "./lib/delete.ts";
 import { inventory, list, msgOf } from "./lib/inventory.ts";
 
 const usage = (code: number): never => {
@@ -61,14 +62,39 @@ for (const n of noPr(input)) {
 const live: Cand[] = candidates({ ...input, dates });
 const rest = others({ ...input, dates });
 
+const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 if (named.length || all.length) {
   const why = refuse(named, live, all);
   if (why) { console.error(`refused, nothing written: ${why}`); process.exit(2); }
-  console.error("refused, nothing written: deleting is not implemented in this version"); // T4 replaces this line
-  process.exit(2);
+  // From here on something may be written: every outcome exits 0 or 1, never 2.
+  const todo = [...new Set([...named, ...all.flatMap(([k]) => live.filter((c) => c.kind === k).map((c) => c.key))])];
+  /** D9: the keys of one kind still listed on a fresh, fully paged read, or why it could not be read. */
+  const present = (kind: Kind): Set<string> | { err: string } => {
+    if (kind === "secret") {
+      const again = inventory(slug, repo.data?.owner?.type === "Organization", defaultBranch);
+      const bad = again.section.notes.filter((n) => !n.startsWith("organization secrets") && /FAIL:|blocked by plan/.test(n));
+      return bad.length ? { err: bad.join("; ") } : new Set(again.section.items.flatMap((s) => secretKey(s) ?? []));
+    }
+    const [path, key, id] = { branch: ["branches", "", "name"], cache: ["actions/caches", "actions_caches", "id"], artifact: ["actions/artifacts", "artifacts", "id"], env: ["environments", "environments", "name"], key: ["keys", "", "id"] }[kind as Exclude<Kind, "secret">];
+    const r = list(`repos/${slug}/${path}`, key);
+    return r.ok ? new Set(r.items.map((x) => `${kind}:${x?.[id]}`)) : { err: msgOf(r) };
+  };
+  console.log(`repo-create: cleanup of ${slug}\n\n| key | result |\n|---|---|`);
+  let bad = false;
+  for (const kind of KINDS) {
+    const written: string[] = [];
+    let failed = "";
+    for (const key of todo.filter((k) => parseKey(k)!.kind === kind)) {
+      const r = spawnSync("gh", delArgv(slug, key), { encoding: "utf8" });
+      if (r.status !== 0) { failed = `${cell(key)} | FAILED: ${cell((r.stderr || String(r.error ?? "failed")).trim().split("\n")[0])}`; break; }
+      written.push(key);
+    }
+    for (const { key, verdict } of written.length ? readback(written, present(kind)) : []) { console.log(`| ${cell(key)} | ${cell(verdict)} |`); bad ||= verdict !== "gone"; }
+    if (failed) { console.log(`| ${failed} |`); bad = true; break; } // stop at the first failure: later items are not attempted
+  }
+  process.exit(bad ? 1 : 0);
 }
 
-const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 console.log(`repo-create: cleanup candidates for ${slug} (read-only; nothing written)\n`);
 console.log("| key | why | evidence |\n|---|---|---|");
 for (const c of live) console.log(`| ${[c.key, c.reason, c.ev].map(cell).join(" | ")} |`);

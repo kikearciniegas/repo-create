@@ -176,6 +176,58 @@ describe("cleanup.ts", () => {
   });
 });
 
+describe("cleanup.ts deletes", () => {
+  const emptyColl = (k: string) => ({ total_count: 0, [k]: [] });
+  /** One candidate of each kind; every write swaps that collection to its empty answer. */
+  const ONE_EACH = { ...EMPTY, ...wfWith(""),
+    branches: [br("feat/a b")], branches__after: [], pulls: [pr(1, "feat/a b", "closed"), pr(7, "p", "closed")],
+    caches: { total_count: 1, actions_caches: [cache(11, "refs/pull/7/merge")], __after: emptyColl("actions_caches") },
+    artifacts: { total_count: 2, artifacts: [art(1, "a", 31), art(2, "a", 40)], __after: { total_count: 1, artifacts: [art(1, "a", 31)] } },
+    envs: { total_count: 1, environments: [{ name: "Preview" }], __after: emptyColl("environments") },
+    secrets: { total_count: 1, secrets: [{ name: "OLD", value: "SENTINEL", created_at: ago(9), updated_at: ago(9) }], __after: emptyColl("secrets") },
+    keys: [{ id: 5, title: "k", last_used: null }], keys__after: [] };
+  const KEYS = ["branch:feat/a b", "cache:11", "artifact:2", "env:Preview", "secret:repo/OLD", "key:5"];
+  const wlines = (w: string) => w.trim().split("\n").map((l) => l.trim());
+
+  test("CLI: one of each kind: exactly the six DELETE paths, each read back as gone, exit 0; no secret value is printed", () => {
+    const r = cleanupRun(["o/r", ...KEYS.flatMap((k) => ["--delete", k])], ONE_EACH);
+    expect(wlines(r.writes)).toEqual([
+      "WRITE DELETE repos/o/r/git/refs/heads/feat/a%20b", "WRITE DELETE repos/o/r/actions/caches/11", "WRITE DELETE repos/o/r/actions/artifacts/2",
+      "WRITE DELETE repos/o/r/environments/Preview", "WRITE DELETE repos/o/r/actions/secrets/OLD", "WRITE DELETE repos/o/r/keys/5"]);
+    for (const k of KEYS) expect(r.out).toContain(`| ${k} | gone |`);
+    expect(r.status).toBe(0);
+    expect(r.out).not.toContain("SENTINEL");
+    expect(cleanupRun(["o/r"], ONE_EACH).out).not.toContain("SENTINEL"); // the listing too
+  });
+
+  test("CLI: a DELETE that exits 0 while the item stays listed is FAILED: still present, exit 1", () => {
+    const { artifacts, ...rest } = ONE_EACH;
+    const r = cleanupRun(["o/r", "--delete", "artifact:2"], { ...rest, artifacts: { total_count: 2, artifacts: [art(1, "a", 31), art(2, "a", 40)] } });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("| artifact:2 | FAILED: still present |");
+    expect(wlines(r.writes)).toEqual(["WRITE DELETE repos/o/r/actions/artifacts/2"]);
+  });
+
+  test("CLI: a failed DELETE stops the run: later items and kinds are not attempted, earlier ones are read back", () => {
+    const gh = { ...ONE_EACH, artifacts: { ...ONE_EACH.artifacts, __wfail: "gh: boom (HTTP 500)" } };
+    const r = cleanupRun(["o/r", "--delete", "cache:11", "--delete", "artifact:2", "--delete", "env:Preview"], gh);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("| cache:11 | gone |");
+    expect(r.out).toContain("| artifact:2 | FAILED: gh: boom (HTTP 500) |");
+    expect(wlines(r.writes)).toEqual(["WRITE DELETE repos/o/r/actions/caches/11", "WRITE DELETE repos/o/r/actions/artifacts/2"]); // env never attempted
+    // the same endpoint failing on its first item: the second item of that kind is not attempted
+    const two = { ...EMPTY, artifacts: { total_count: 3, artifacts: [art(1, "a", 31), art(2, "a", 40), art(3, "a", 50)], __wfail: "gh: boom" } };
+    expect(wlines(cleanupRun(["o/r", "--delete-all", "artifact=2"], two).writes)).toEqual(["WRITE DELETE repos/o/r/actions/artifacts/2"]);
+  });
+
+  test("CLI: read-back is UNVERIFIED when the collection cannot be re-read, exit 1", () => {
+    const { artifacts, ...rest } = ONE_EACH;
+    const r = cleanupRun(["o/r", "--delete", "artifact:2"], { ...rest, artifacts: { total_count: 2, artifacts: [art(1, "a", 31), art(2, "a", 40)], __after: { __err: "x" } } });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("| artifact:2 | UNVERIFIED: ");
+  });
+});
+
 describe("lib/delete.ts", () => {
   const now = new Date();
   const base: Input = { slug: "o/r", defaultBranch: "main", now, branches: [], pulls: [], caches: [], artifacts: [], envs: [], keys: [], secrets: [], wf: [] };

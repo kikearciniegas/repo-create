@@ -54,6 +54,11 @@ export function envUse(wf: Files): { names: Set<string> } | { unknown: string } 
   return { names };
 }
 
+/** The D1 key of a secret in a deletable scope (repo, Dependabot, environment); null for org and anything else. */
+export function secretKey(s: Item): string | null {
+  const sc = s.scope === "repo" || s.scope === "dependabot" ? s.scope : /^environment .+/.test(s.scope) ? `env:${s.scope.slice(12)}` : null;
+  return sc && `secret:${sc}/${s.name}`;
+}
 const days = (iso: string, now: Date) => (now.getTime() - new Date(iso).getTime()) / 86400e3;
 const ok = <T>(s: Src<T>): s is T[] => Array.isArray(s);
 const ymd = (iso: string) => iso.slice(0, 10);
