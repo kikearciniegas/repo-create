@@ -7,11 +7,11 @@
 // PASS; a feature the plan × visibility lacks is `blocked` when the project needs
 // it, and --strict ignores `blocked`. Exit 0 always (a report); --strict exits 1
 // on any FAIL; 2 on usage, an unreadable ref or a bad --repo.
-import { readFileSync } from "node:fs";
 import { Blocked, ghGet, prefetch, run, type GhRes } from "./lib/gh.ts";
 import { DEPLOYISH } from "./lib/deploy.ts";
 import { GITLEAKS as GL, NOREPLY, gates, hookDir, live, reachable } from "./lib/hooks.ts";
 import { fleetReport } from "./lib/fleet.ts";
+import { PREFIX, RANDOMISH, shq } from "./lib/names.ts";
 import { ownerReport } from "./lib/owner.ts";
 import { budgetsPath, capsFor, minutesOf, planOf, QUOTA, randomName, usagePath } from "./lib/plans.ts";
 
@@ -86,8 +86,6 @@ const slug = slugArg || (() => {
   return /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(u)?.[1] ?? "";
 })();
 if (slug && !/^[\w.-]+\/[\w.-]+$/.test(slug)) { console.error(`--repo must be owner/name: ${slug}`); process.exit(2); }
-// Values from the tree or the API go into printed commands the owner may paste: quote them.
-const shq = (s: string) => /^[\w.\/-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 const sq = (t: string) => /^[A-Za-z0-9_.\/=@*:,-]+$/.test(t) ? t : `'${t.replace(/'/g, `'\\''`)}'`;
 /** A runnable fix: the printed command and the structured call are built from one source. */
 const W = (method: Call["method"], path: string, fields?: Call["fields"], input?: unknown): Fix => ({
@@ -147,15 +145,6 @@ function check(id: string, fn: () => Verdict, repoNeeded = true) {
 //   plan × visibility lacks it, project needs it  -> blocked, naming the options
 //   plan × visibility lacks it, project does not  -> n.a., saying why
 //   available but not set                         -> FAIL, with the fix command
-// The owner's private folder labels (POLICY.md §1), one per line, kept outside any repo. No file: nothing matches.
-const PREFIX_WORDS = (() => {
-  try {
-    return readFileSync(process.env.REPO_CREATE_PREFIXES_FILE ?? `${process.env.HOME}/.config/ci-flow/private-prefixes`, "utf8").split("\n").map((s) => s.trim().replace(/[-_]$/, "")).filter(Boolean);
-  } catch {
-    return [];
-  }
-})();
-const PREFIX = PREFIX_WORDS.length ? new RegExp(`^(${PREFIX_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})[-_]`, "i") : /(?!)/;
 const visibility = repoJson ? (isPublic ? "public" : "private") : "unknown";
 const needRepo = () => { if (!repoJson) throw new Error(ghError || "repository not readable"); };
 const refuse = (r: GhRes & { ok: false }): never => { if (r.kind === "blocked") throw new Blocked(r.msg); throw new Error(r.msg); };
@@ -224,10 +213,6 @@ check("plan-minutes", () => {
 });
 
 // Naming lifecycle: see randomName in lib/plans.ts.
-// shortcut: a name is "random-looking" by shape only (adjective-noun-digits, or a
-// letters-hex id); a meaningful private name that is not a folder label passes —
-// whether it leaks the product is the owner's call, not a regex's.
-const RANDOMISH = /^[a-z]+-[a-z]+-\d{2,4}$|^[a-z]{1,4}-[0-9a-f]{6,}$/i;
 const renameFix = (to: string, why: string) =>
   `${why}: gh repo rename ${to} -R ${slug} && git -C ${shq(repoPath)} remote set-url origin https://github.com/${owner}/${to}.git  # every other clone too; GitHub redirects the old name, do not rely on it`;
 check("repo-name", () => {
