@@ -99,6 +99,47 @@ describe("archive.ts", () => {
     expect(r.out).toContain("gone");
   });
 
+  test("CLI: --step secrets deletes a used secret and an environment secret (environments/a%2Fb/secrets/S), and never writes an org secret", () => {
+    const wf = { contents__github_workflows: [{ name: "d.yml", type: "file", path: ".github/workflows/d.yml" }],
+      contents__github_workflows_d_yml: { content: Buffer.from("name: d\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ secrets.USED }}\n").toString("base64"), encoding: "base64" } };
+    const gone = { total_count: 0, secrets: [] };
+    const r = archiveRun(["o/r", "--step", "secrets", "--confirm", "o/r"], { ...CLEAN, ...wf,
+      secrets: { total_count: 1, secrets: [{ name: "USED", updated_at: "2026-01-01T00:00:00Z" }], __after: gone },
+      envs: { total_count: 1, environments: [{ name: "a/b" }] },
+      envsecrets: { total_count: 1, secrets: [{ name: "S", updated_at: "2026-01-01T00:00:00Z" }], __after: gone },
+      orgsecrets: { total_count: 1, secrets: [{ name: "ORG_ONE", updated_at: "2026-01-01T00:00:00Z" }] } });
+    expect(r.status).toBe(0);
+    expect(r.writes).toContain("WRITE DELETE repos/o/r/actions/secrets/USED");
+    expect(r.writes).toContain("WRITE DELETE repos/o/r/environments/a%2Fb/secrets/S");
+    expect(r.writes).not.toContain("ORG_ONE");
+    expect(r.writes.trim().split("\n").length).toBe(2);
+  });
+
+  test("CLI: --step envs writes environments/a%2Fb (the name is one path segment)", () => {
+    const r = archiveRun(["o/r", "--step", "envs", "--confirm", "o/r"], { ...CLEAN, envs: { total_count: 1, environments: [{ name: "a/b" }], __after: { total_count: 0, environments: [] } } });
+    expect(r.status).toBe(0);
+    expect(r.writes.trim()).toBe("WRITE DELETE repos/o/r/environments/a%2Fb");
+  });
+
+  test("CLI: --step archive whose PATCH exits 0 but the repo stays unarchived: FAILED, exit 1", () => {
+    const r = archiveRun(["o/r", "--step", "archive", "--confirm", "o/r"], CLEAN);
+    expect(r.writes).toContain("WRITE PATCH repos/o/r -F archived=true");
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("FAILED: still present");
+  });
+
+  test("CLI: a hook with a non-numeric or missing id refuses the step, nothing written; so does an unbuildable argv", () => {
+    for (const hooks of [[hook(1), { id: "../x" }], [{ config: {} }]]) {
+      const r = archiveRun(["o/r", "--step", "hooks", "--confirm", "o/r"], { ...CLEAN, hooks });
+      expect(r.status).toBe(2);
+      expect(r.writes).toBe("");
+    }
+    // an environment named "." cannot be addressed: no DELETE argv, so the first item is not written either
+    const e = archiveRun(["o/r", "--step", "envs", "--confirm", "o/r"], { ...CLEAN, envs: { total_count: 2, environments: [{ name: "ok" }, { name: "." }] } });
+    expect(e.status).toBe(2);
+    expect(e.writes).toBe("");
+  });
+
   test("CLI: a DELETE that fails stops the step: earlier items read back, the failure is shown, the rest not attempted, exit 1", () => {
     const r = archiveRun(["o/r", "--step", "hooks", "--confirm", "o/r"], { ...CLEAN, hooks: [hook(1), hook(2), hook(3)], hooks__after: [hook(2), hook(3)], hooks__wfail_2: "gh: Forbidden (HTTP 403)" });
     expect(r.status).toBe(1);

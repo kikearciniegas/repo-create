@@ -39,7 +39,10 @@ if (!defaultBranch) { console.error(`cannot read the default branch of ${slug}`)
 type Coll = string[] | { err: string };
 const ids = (path: string, key: string, kind: string, id: string): Coll => {
   const r = list(`repos/${slug}/${path}`, key);
-  return r.ok ? r.items.map((x) => `${kind}:${x?.[id]}`) : { err: msgOf(r) };
+  if (!r.ok) return { err: msgOf(r) };
+  // a hook id becomes a URL segment: anything but digits is unknown, never written
+  if (kind === "hook" && r.items.some((x) => !/^\d+$/.test(String(x?.[id])))) return { err: "a webhook has a missing or non-numeric id" };
+  return r.items.map((x) => `${kind}:${x?.[id]}`);
 };
 /** What one step still has to do, read fresh: the keys of the items present, or why that cannot be read. */
 const read: Record<Step, () => Coll> = {
@@ -85,12 +88,15 @@ if (confirm === undefined) {
 }
 if (blockers.length) { console.error(`refused, nothing written: ${blockers.join("; ")}`); process.exit(2); }
 
+// every argv is built before the first write: a malformed key throws here, with nothing written
+let argvs: string[][] = [];
+try { argvs = mine.map(argvOf); } catch (e) { console.error(`refused, nothing written: ${(e as Error).message}`); process.exit(2); }
 // From here on something may be written: every outcome exits 0 or 1, never 2.
 console.log(`repo-create: archive step ${step} for ${slug}\n\n| item | result |\n|---|---|`);
 const written: string[] = [];
 let failed = "", i = 0;
 for (; i < mine.length; i++) {
-  const r = spawnSync("gh", argvOf(mine[i]), { encoding: "utf8" });
+  const r = spawnSync("gh", argvs[i],{ encoding: "utf8" });
   if (r.status !== 0) { failed = `| ${cell(mine[i])} | FAILED: ${cell((r.stderr || String(r.error ?? "failed")).trim().split("\n")[0])} |`; i++; break; }
   written.push(mine[i]);
 }

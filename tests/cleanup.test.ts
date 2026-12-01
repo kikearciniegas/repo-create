@@ -140,6 +140,14 @@ describe("cleanup.ts", () => {
     expect(a.calls).toContain("api repos/o/r/deployments?environment=a%2Fb&per_page=1");
   });
 
+  test("CLI: a key whose DELETE argv cannot be built refuses the whole run before the first write", () => {
+    const gh = { ...EMPTY, pulls: [pr(5, "x", "closed")], caches: { total_count: 1, actions_caches: [cache(11, "refs/pull/5/merge")] },
+      envs: { total_count: 1, environments: [{ name: "." }] }, ...wfWith("") };
+    const r = cleanupRun(["o/r", "--delete-all", "cache=1", "--delete-all", "env=1"], gh);
+    expect(r.status).toBe(2);
+    expect(r.writes).toBe(""); // the cache (written first) must not have gone
+  });
+
   test("CLI: an unreadable list is a FAIL line, never a candidate", () => {
     const r = cleanupRun(["o/r"], { ...EMPTY, branches: { __err: "gh: Server Error (HTTP 500)" }, pulls: [pr(1, "feat/x", "closed")] });
     expect(r.status).toBe(0);
