@@ -28,6 +28,8 @@ ln -s "$PWD/skills/repo-create" ~/.claude/skills/repo-create
 | `skills/repo-create/scripts/secrets.ts` | read-only secret-name inventory of one repo or every repo of an owner; pure parts in `lib/secrets.ts` |
 | `skills/repo-create/scripts/cleanup.ts` | lists deletion candidates of one repo (read-only); `--delete` / `--delete-all` delete only named, still-current candidates, with read-back; pure parts in `lib/delete.ts` |
 | `skills/repo-create/scripts/archive.ts` | retires one repo one `--step` at a time (listing without `--confirm`), with read-back |
+| `skills/repo-create/scripts/launch.ts` | launches a private development repo under its product name, one `--step` at a time (`rename`, `remotes`, `flip`, `extras`); listing without `--confirm`; pure parts in `lib/repoid.ts`, `lib/leaks.ts`, `lib/clones.ts` |
+| `skills/repo-create/scripts/transfer.ts` | moves a personal repo into an org (`transfer`), then `verify` and `remotes` by repository id; exit 3 = pending; the pre-transfer snapshot is `lib/snapshot.ts` |
 | `skills/repo-create/scripts/scan.ts` | read-only stack detection of a working tree |
 | `skills/repo-create/scripts/starter.ts` | a new repo's starter files, each written only when absent; copied from `templates/` |
 | `skills/repo-create/scripts/local-setup.ts` | a clone's gitleaks pre-commit line and repo-local noreply email; prints the Synology Drive exclusions |
@@ -70,6 +72,22 @@ bun ~/.claude/skills/repo-create/scripts/archive.ts <owner/name> --step <step> -
 ```
 
 With no `--delete`, `--delete-all` or `--confirm` both scripts only list. Candidates are recomputed at delete time; a key that is no longer a candidate, or a wrong count, refuses the whole run (exit 2, nothing written). The first failed write, or any read-back that is not `gone`, stops the run (exit 1) and the rest print `not attempted`. `apply.ts` never deletes. Rules: `SKILL.md` "Cleanup and archive".
+
+## Launch and transfer
+
+```sh
+bun ~/.claude/skills/repo-create/scripts/launch.ts <owner/name> --name <product>                       # state of every step, read-only
+bun ~/.claude/skills/repo-create/scripts/launch.ts <owner/name> --name <product> --step rename [--confirm <owner/name>]
+bun ~/.claude/skills/repo-create/scripts/launch.ts <owner/product> --name <product> --step remotes --from <old-name>   # prints commands
+bun ~/.claude/skills/repo-create/scripts/launch.ts <owner/product> --name <product> --step flip [--rotated <fingerprint>]... [--confirm <owner/product>]
+bun ~/.claude/skills/repo-create/scripts/launch.ts <owner/product> --name <product> --step extras --path <repo-path> [--ref <git-ref>] [--confirm <owner/product>]
+bun ~/.claude/skills/repo-create/scripts/transfer.ts <owner/name> --to <org>                            # pre-checks and warnings, read-only
+bun ~/.claude/skills/repo-create/scripts/transfer.ts <owner/name> --to <org> --step transfer [--confirm <owner/name>]
+bun ~/.claude/skills/repo-create/scripts/transfer.ts <owner/name> --to <org> --step verify --id <n>
+bun ~/.claude/skills/repo-create/scripts/transfer.ts <owner/name> --to <org> --step remotes --id <n>   # prints commands
+```
+
+Without `--confirm` both scripts only list. `--confirm` must equal the slug (for `rename`, the old one). Exit 0 = a listing, or every write read back as wanted; 1 = a write failed or did not read back; 2 = nothing written; 3 = a transfer is pending (`transfer.ts` only; run `verify`). `flip` needs a clean full-history gitleaks scan, or each finding named with `--rotated`. `remotes` prints `git remote set-url` commands and never runs them. `apply.ts` never flips, renames or transfers. GitHub's transfer, redirect and survival behaviour is unverified until the rehearsal on disposable repos. Rules and gates: `SKILL.md` "Launch and transfer".
 
 ## Apply and the new-repo scripts
 

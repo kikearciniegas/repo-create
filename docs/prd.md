@@ -40,7 +40,8 @@ What ships today:
 | Reminder hook and its tests | DONE |
 | Hook registration in the owner's Claude Code settings | IN PROGRESS (see the [implementation plan](implementation-plan.md)) |
 | Interview, scan, proposal table, apply with read-back (plan 2) | OPEN |
-| Modes `--audit --all`, `--launch`, `--transfer`, `--archive`, `--secrets`, `--cleanup` (plan 3) | OPEN |
+| Modes `--audit --all`, `--secrets` (plan 3a), `--cleanup`, `--archive` (plan 3b) | DONE |
+| Modes `--launch` (`launch.ts`), `--transfer` (`transfer.ts`) (plan 3c) | IN PROGRESS: scripts and prose written; the rehearsal on disposable repos is OPEN |
 
 ## Success measures
 
