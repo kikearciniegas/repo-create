@@ -71,6 +71,7 @@ const scan = (dir: string, base: string) =>
 describe(".gitleaks.toml (range scan)", () => {
   const blocked: [string, string][] = [
     ["email", `contact ${EMAIL}`],
+    ["a person at github.com", `contact jane${AT}github.com`],
     ["E.164 phone", "call +1" + "415" + "555" + "0100"],
     ["formatted phone", "call (415) 555-" + "0100"],
     ["default secret rules still on", "token = ghp_" + "A1b2C3d4E5".repeat(4)],
@@ -84,6 +85,7 @@ describe(".gitleaks.toml (range scan)", () => {
   const passes: [string, string][] = [
     ["noreply addresses", `1+jane${AT}users.noreply.github.com noreply${AT}github.com`],
     ["example.* addresses", `a${AT}example.invalid b${AT}example.com c${AT}example.org d${AT}example.net e${AT}mail.example.com`],
+    ["SSH remote form", `git${AT}github.com:o/r.git ssh://git${AT}github.com/o/r.git`],
     ["version string", "version 1.2.3-4567, release 2026.11.11"],
     ["40-hex sha", "sha 3d3c42e5aac5ba805825da76410c181273ba90b1"],
     ["ISO timestamp and epoch", "at 2026-11-11T10:00:00+00:00 and 2026-11-11T10:00:00.123+05:30, epoch 1731312000123"],
