@@ -60,12 +60,12 @@ No interview. Run step 6 on the path; run step 3 (scan, the offered security sca
 
 ## Fleet and secrets (read-only)
 
-Two modes look across every repository of an owner. Both write nothing to GitHub: they use GETs, `gh repo list` and, for the fleet, temporary clones that are deleted at the end. An unknown answer is FAIL in its cell, never a pass and never 0; a repo is never left out of a table.
+Two modes look across every repository of an owner. Both write nothing to GitHub: they use GETs, `gh repo list` and, for the fleet, temporary clones that are deleted at the end. An unknown answer is FAIL in its cell, or `?` where no number can be judged (LFS, per-repo minutes), never a pass and never 0; a repo is never left out of a table.
 
 - `audit.ts --all [--owner <login>]`: one table, one row per repo: visibility, size, last push, drift (the audit's FAIL and blocked rows, without the owner-level rows and the two clone-only checks), Actions cache, artifacts, LFS in use, and this month's minutes. The owner-level rows print once, under the table.
   - A repo is stale after 6 months without a push (`STALE_MONTHS`). That limit is a choice, not a GitHub rule.
   - The cache limit of 10 GB is from the design spec and was not re-checked.
-  - The per-repo minutes split is judged on every run. When GitHub returns a single row, the report says the split is unreliable instead of showing a number.
+  - The per-repo minutes split is judged on every run. When GitHub returns a single row, or a row with no repository name, the report says the split is unreliable instead of showing a number.
   - LFS shows only whether the root `.gitattributes` uses it. GitHub gives no LFS storage figure per repo.
 - `secrets.ts <owner/name>` or `secrets.ts --all [--owner <login>]`: secret NAMES per repo, environment and organization, with the last-updated date, whether a workflow refers to the name (used, unused or unknown), and a "rotate?" mark after 365 days (`ROTATE_DAYS`, also a choice).
   - Dependabot secrets are judged against the workflow files and `dependabot.yml`.

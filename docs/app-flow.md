@@ -12,8 +12,8 @@
 | Hook reminder | an agent's Bash command that changes repository settings | DONE |
 | New repo: interview, scan, create, starter files, proposal, apply | `/repo-create` (`SKILL.md` "New repo journey") | scripts DONE; prose IN PROGRESS; rehearsal OPEN |
 | Existing repo: proposal, apply | `/repo-create --audit <path>` (`SKILL.md` "Existing repo journey") | scripts DONE; prose IN PROGRESS; rehearsal OPEN |
-| Fleet report | `bun audit.ts --all [--owner <login>]` | IN PROGRESS (plan 3a, awaiting merge) |
-| Secret inventory | `bun secrets.ts <owner/name>` or `--all` | IN PROGRESS (plan 3a, awaiting merge) |
+| Fleet report | `bun audit.ts --all [--owner <login>]` | DONE (plan 3a) |
+| Secret inventory | `bun secrets.ts <owner/name>` or `--all` | DONE (plan 3a) |
 | `--launch`, `--transfer`, `--archive`, `--cleanup` | design spec §3 (plans 3b, 3c) | OPEN |
 
 ## Before creating a repo (`--owner`)
@@ -109,7 +109,7 @@ sequenceDiagram
 ## Fleet report (`audit.ts --all`)
 
 1. The owner runs `audit.ts --all [--owner <login>]`. Without `--owner` it uses the login of the signed-in `gh` user.
-2. It lists the owner's repos, makes a temporary clone of each, runs the audit on it and reads cache, artifacts and LFS use through GETs. The clones are deleted at the end.
+2. It lists the owner's repos, makes a temporary clone of each, runs the audit on it and reads cache and artifacts through GETs, and LFS use from the clone's root `.gitattributes`. The clones are deleted at the end.
 3. It prints one table, the owner-level rows once, this month's minutes, and the stale repos (no push in 6 months).
 4. To fix a repo, the owner follows the existing repo journey on that repo: `audit.ts <clone>`, `apply.ts --propose`, approval, `apply.ts --rows`.
 
@@ -121,7 +121,7 @@ Nothing is written to GitHub. Failure paths: an unreadable answer puts `FAIL: <f
 2. It lists secret names for the repo, each environment, Dependabot and the organization, with the last-updated date. It reads the default branch's workflow files and `dependabot.yml` and marks each name used, unused or unknown.
 3. A name older than 365 days gets a "rotate?" mark. Rotation and any deletion stay with the owner.
 
-No value is read or printed. Failure paths: an unreadable list or date shows `FAIL:` in its place; unreadable workflows make every used/unused unknown; a dynamic reference makes the names unknown, never unused; a bad slug or unreadable owner is exit 2. Codespaces secrets are not listed.
+No value is read or printed. Failure paths: an unreadable list or date shows `FAIL:` in its place; unreadable workflows make every used/unused unknown; a dynamic reference makes the names unknown, never unused; a bad slug, an unreadable owner or an unreadable repo is exit 2. Codespaces secrets are not listed.
 
 ## Existing repo (`/repo-create --audit <path>`)
 
@@ -201,7 +201,7 @@ flowchart TD
 | `audit.ts --all`: a repo cannot be cloned or audited | its row stays, with `FAIL: <reason>` in the drift cell |
 | `audit.ts --all`: only one billing row for the month | the per-repo minutes read as unreliable, with a note, not as a number |
 | `secrets.ts`: a list, a file or a date cannot be read | `FAIL:` in that cell or note; never counted as unused |
-| `secrets.ts`: a bad slug or an unreadable owner | message on stderr, exit 2 |
+| `secrets.ts`: a bad slug, an unreadable owner or an unreadable repo | message on stderr, exit 2 |
 | `scan.ts` on a path that is not a directory | usage, exit 2 |
 | `scan.ts` on an empty folder | every list empty, exit 0 |
 | `starter.ts`: a bad `--slug`, `--license` or `--level`, `--level full` with `--license none`, an existing LICENSE of the other kind, a symlinked target | refused, nothing written, exit 2 |

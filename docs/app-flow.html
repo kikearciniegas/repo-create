@@ -78,8 +78,8 @@ figure.diagram svg{height:auto}
 <tr><td>Hook reminder</td><td>an agent's Bash command that changes repository settings</td><td><span class="badge b-done">DONE</span></td></tr>
 <tr><td>New repo: interview, scan, create, starter files, proposal, apply</td><td><code>/repo-create</code> (<code>SKILL.md</code> &quot;New repo journey&quot;)</td><td>scripts <span class="badge b-done">DONE</span>; prose <span class="badge b-in-progress">IN PROGRESS</span>; rehearsal <span class="badge b-open">OPEN</span></td></tr>
 <tr><td>Existing repo: proposal, apply</td><td><code>/repo-create --audit &lt;path&gt;</code> (<code>SKILL.md</code> &quot;Existing repo journey&quot;)</td><td>scripts <span class="badge b-done">DONE</span>; prose <span class="badge b-in-progress">IN PROGRESS</span>; rehearsal <span class="badge b-open">OPEN</span></td></tr>
-<tr><td>Fleet report</td><td><code>bun audit.ts --all [--owner &lt;login&gt;]</code></td><td><span class="badge b-in-progress">IN PROGRESS</span> (plan 3a, awaiting merge)</td></tr>
-<tr><td>Secret inventory</td><td><code>bun secrets.ts &lt;owner/name&gt;</code> or <code>--all</code></td><td><span class="badge b-in-progress">IN PROGRESS</span> (plan 3a, awaiting merge)</td></tr>
+<tr><td>Fleet report</td><td><code>bun audit.ts --all [--owner &lt;login&gt;]</code></td><td><span class="badge b-done">DONE</span> (plan 3a)</td></tr>
+<tr><td>Secret inventory</td><td><code>bun secrets.ts &lt;owner/name&gt;</code> or <code>--all</code></td><td><span class="badge b-done">DONE</span> (plan 3a)</td></tr>
 <tr><td><code>--launch</code>, <code>--transfer</code>, <code>--archive</code>, <code>--cleanup</code></td><td>design spec §3 (plans 3b, 3c)</td><td><span class="badge b-open">OPEN</span></td></tr>
 </tbody>
 </table>
@@ -114,7 +114,7 @@ figure.diagram svg{height:auto}
 <h2 id="fleet-report-audit-ts-all"><a class="anchor" href="#fleet-report-audit-ts-all">#</a>Fleet report (<code>audit.ts --all</code>)</h2>
 <ol>
 <li>The owner runs <code>audit.ts --all [--owner &lt;login&gt;]</code>. Without <code>--owner</code> it uses the login of the signed-in <code>gh</code> user.</li>
-<li>It lists the owner's repos, makes a temporary clone of each, runs the audit on it and reads cache, artifacts and LFS use through GETs. The clones are deleted at the end.</li>
+<li>It lists the owner's repos, makes a temporary clone of each, runs the audit on it and reads cache and artifacts through GETs, and LFS use from the clone's root <code>.gitattributes</code>. The clones are deleted at the end.</li>
 <li>It prints one table, the owner-level rows once, this month's minutes, and the stale repos (no push in 6 months).</li>
 <li>To fix a repo, the owner follows the existing repo journey on that repo: <code>audit.ts &lt;clone&gt;</code>, <code>apply.ts --propose</code>, approval, <code>apply.ts --rows</code>.</li>
 </ol>
@@ -125,7 +125,7 @@ figure.diagram svg{height:auto}
 <li>It lists secret names for the repo, each environment, Dependabot and the organization, with the last-updated date. It reads the default branch's workflow files and <code>dependabot.yml</code> and marks each name used, unused or unknown.</li>
 <li>A name older than 365 days gets a &quot;rotate?&quot; mark. Rotation and any deletion stay with the owner.</li>
 </ol>
-<p>No value is read or printed. Failure paths: an unreadable list or date shows <code>FAIL:</code> in its place; unreadable workflows make every used/unused unknown; a dynamic reference makes the names unknown, never unused; a bad slug or unreadable owner is exit 2. Codespaces secrets are not listed.</p>
+<p>No value is read or printed. Failure paths: an unreadable list or date shows <code>FAIL:</code> in its place; unreadable workflows make every used/unused unknown; a dynamic reference makes the names unknown, never unused; a bad slug, an unreadable owner or an unreadable repo is exit 2. Codespaces secrets are not listed.</p>
 <h2 id="existing-repo-repo-create-audit-path"><a class="anchor" href="#existing-repo-repo-create-audit-path">#</a>Existing repo (<code>/repo-create --audit &lt;path&gt;</code>)</h2>
 <ol>
 <li>No interview. <code>--audit</code> is how the owner asks for this journey, not an <code>audit.ts</code> flag.</li>
@@ -176,7 +176,7 @@ figure.diagram svg{height:auto}
 <tr><td><code>audit.ts --all</code>: a repo cannot be cloned or audited</td><td>its row stays, with <code>FAIL: &lt;reason&gt;</code> in the drift cell</td></tr>
 <tr><td><code>audit.ts --all</code>: only one billing row for the month</td><td>the per-repo minutes read as unreliable, with a note, not as a number</td></tr>
 <tr><td><code>secrets.ts</code>: a list, a file or a date cannot be read</td><td><code>FAIL:</code> in that cell or note; never counted as unused</td></tr>
-<tr><td><code>secrets.ts</code>: a bad slug or an unreadable owner</td><td>message on stderr, exit 2</td></tr>
+<tr><td><code>secrets.ts</code>: a bad slug, an unreadable owner or an unreadable repo</td><td>message on stderr, exit 2</td></tr>
 <tr><td><code>scan.ts</code> on a path that is not a directory</td><td>usage, exit 2</td></tr>
 <tr><td><code>scan.ts</code> on an empty folder</td><td>every list empty, exit 0</td></tr>
 <tr><td><code>starter.ts</code>: a bad <code>--slug</code>, <code>--license</code> or <code>--level</code>, <code>--level full</code> with <code>--license none</code>, an existing LICENSE of the other kind, a symlinked target</td><td>refused, nothing written, exit 2</td></tr>

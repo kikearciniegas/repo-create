@@ -16,9 +16,9 @@ flowchart LR
   P2 --> P2c["Plan 2, T7: SKILL prose<br/>DONE"]
   P2c --> P2r["Plan 2, T8: rehearsal<br/>DONE"]
   W --> P2
-  P2r --> P3a["Plan 3a: audit.ts --all, secrets.ts<br/>IN PROGRESS"]
+  P2r --> P3a["Plan 3a: audit.ts --all, secrets.ts<br/>DONE"]
   P3a --> P3b["Plan 3b: --cleanup, --archive<br/>OPEN"]
-  P3b --> P3c["Plan 3c: --launch, --transfer, council review<br/>OPEN"]
+  P3a --> P3c["Plan 3c: --launch, --transfer, council review<br/>OPEN"]
 ```
 
 The arrows into plan 2 are the order the design spec gives (§10 steps 3 and 4 after steps 1, 2 and 5); plan 2's gates are in its plan file.
@@ -38,7 +38,7 @@ The arrows into plan 2 are the order the design spec gives (§10 steps 3 and 4 a
 | 2 | Hook misses: attached flags, field-first, `gh secret set`, deploy-key add, unarchive, quoted values | DONE | same | PR #7 merged, 55193f9 |
 | 2 | Plan 2, T7 (PR C): SKILL.md journeys, POLICY "Run first", README, app-flow, this table | DONE | `grep -c AskUserQuestion SKILL.md` ≥ 3; render-docs `--check` exit 0; no new line shared with ci-flow's POLICY | PR #9 merged, c39cabb |
 | 2 | Plan 2, T8: rehearsal on a throwaway private repo, then delete it | DONE | the owner in the session; the create, the approval and the delete each confirmed | 2026-11-12, a private repo on the Free personal account, from an empty folder with one `package.json`. Create read back PRIVATE; starter + local setup; first push verified by sha; a fake-secret commit blocked. Proposal 24 rows; owner approved `merge-hygiene`, `actions-policy`, `log-retention`; read-back all pass, matched by direct `gh api` GETs; no stale read-after-write seen. Audit 12 pass / 4 fail → 16 pass / 0 fail, 8 n.a. Repo deleted, GET 404. Findings fixed: the gitleaks detector misread the global hook (PR #10, aa993bc); the global hook skipped renames, so a rename adding a secret passed (claude-config #9, 3b38015). Open: `local-setup.ts` prints Synology Drive exclusions for a path outside Synology Drive |
-| 3a | Plan 3a: `audit.ts --all` (fleet report) and `secrets.ts` (names-only inventory) | IN PROGRESS | `bun test tests/` green; CI green; owner merges the three stacked PRs; `tests/accept-3a.sh` prints ACCEPTANCE OK | PR A (T0–T2) head d8e6946; PR B (T3) head afedb80; PR C (this docs change) open. Nothing merged yet: after the owner merges, one follow-up line flips this to DONE with the merge shas. Plan: [`docs/superpowers/plans/2026-11-30-repo-create-fleet-secrets.md`](superpowers/plans/2026-11-30-repo-create-fleet-secrets.md) |
+| 3a | Plan 3a: `audit.ts --all` (fleet report) and `secrets.ts` (names-only inventory) | DONE | `bun test tests/` green; CI green; owner merges the three stacked PRs; `tests/accept-3a.sh` prints ACCEPTANCE OK | Merged as PR #8 (T0–T2, 862c036), PR #9 (T3, c50cdeb) and PR #10 (T4, docs). Plan: [`docs/superpowers/plans/2026-11-30-repo-create-fleet-secrets.md`](superpowers/plans/2026-11-30-repo-create-fleet-secrets.md) |
 | 3b | Plan 3b: `--cleanup`, `--archive` | OPEN | TBD: plan 3b not written | design spec §3 |
 | 3c | Plan 3c: `--launch`, `--transfer`, council review | OPEN | TBD: plan 3c not written | design spec §3 |
 

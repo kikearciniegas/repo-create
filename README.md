@@ -55,7 +55,7 @@ bun ~/.claude/skills/repo-create/scripts/secrets.ts <owner/name>
 bun ~/.claude/skills/repo-create/scripts/secrets.ts --all [--owner <login>]
 ```
 
-Both are read-only. `audit.ts --all` prints one table with a row per repo (drift, cache, artifacts, LFS, minutes) and lists stale repos (no push in 6 months, a choice). `secrets.ts` prints secret names only, never values: last-updated date, used or unused in the workflows, and a rotate mark after 365 days (a choice). `audit.ts --all` uses temporary clones and deletes them. Exit 0 means a report was printed; exit 2 is a usage error or an unreadable owner.
+Both are read-only. `audit.ts --all` prints one table with a row per repo (drift, cache, artifacts, LFS, minutes) and lists stale repos (no push in 6 months, a choice). `secrets.ts` prints secret names only, never values: last-updated date, used or unused in the workflows, and a rotate mark after 365 days (a choice). `audit.ts --all` uses temporary clones and deletes them. Exit 0 means a report was printed; exit 2 is a usage error, an unreadable owner or an unreadable repo.
 
 ## Apply and the new-repo scripts
 
