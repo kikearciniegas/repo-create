@@ -26,7 +26,7 @@ const EMPTY = {
   contents__github_workflows: [], contents__github_dependabot_yml: NOT_FOUND, contents__github_dependabot_yaml: NOT_FOUND,
 };
 const br = (name: string, sha = SHA, prot = false) => ({ name, protected: prot, commit: { sha } });
-const pr = (number: number, ref: string, state: "open" | "closed", sha = SHA) => ({ number, state, head: { ref, sha } });
+const pr = (number: number, ref: string, state: "open" | "closed", sha = SHA) => ({ number, state, head: { ref, sha, repo: { full_name: "o/r" } } });
 const art = (id: number, name: string, days: number, extra: Record<string, unknown> = {}) => ({ id, name, size_in_bytes: 10, expired: false, created_at: ago(days), ...extra });
 const cache = (id: number, ref: string) => ({ id, ref, key: `k${id}`, size_in_bytes: 5, last_accessed_at: ago(1) });
 const keysOf = (out: string) => out.split("Listed, never candidates")[0].split("\n").filter((l) => l.startsWith("| ")).map((l) => l.split(" | ")[0].slice(2));
@@ -73,8 +73,8 @@ describe("cleanup.ts", () => {
   test("CLI: an artifact is a candidate when old, unexpired and not the newest of its name", () => {
     const r = cleanupRun(["o/r"], { ...EMPTY, artifacts: { total_count: 6, artifacts: [
       art(1, "a", 31), art(2, "a", 40), art(3, "b", 31), art(4, "c", 40, { expired: true }), art(5, "c", 50), art(6, "d", 5)] } });
-    // a: 2 is older than newest 1; b: only one (newest); c: 4 is expired and newest, 5 is older; d: too young
-    expect(keysOf(r.out).filter((k) => k.startsWith("artifact:"))).toEqual(["artifact:2", "artifact:5"]);
+    // a: 2 is older than newest 1; b: only one (newest); c: 4 is expired so 5 is the last usable one, kept; d: too young
+    expect(keysOf(r.out).filter((k) => k.startsWith("artifact:"))).toEqual(["artifact:2"]);
   });
 
   test("CLI: paging reads every page; --delete-all needs the all-pages count", () => {
@@ -138,6 +138,27 @@ describe("cleanup.ts", () => {
     }
     // the deployments read names the environment whole-URL-encoded, newest first
     expect(a.calls).toContain("api repos/o/r/deployments?environment=a%2Fb&per_page=1");
+  });
+
+  test("CLI: a branch that is the base of an open PR is not a candidate (deleting it would close the stacked PR)", () => {
+    const gh = { ...EMPTY, branches: [br("a")], pulls: [pr(1, "a", "closed"), { number: 2, state: "open", head: { ref: "b", sha: OTHER }, base: { ref: "a" } }] };
+    const r = cleanupRun(["o/r"], gh);
+    expect(keysOf(r.out)).not.toContain("branch:a");
+    const d = cleanupRun(["o/r", "--delete", "branch:a"], gh);
+    expect(d.status).toBe(2);
+    expect(d.writes).toBe("");
+    // control: without the dependent PR it IS a candidate
+    expect(keysOf(cleanupRun(["o/r"], { ...gh, pulls: [pr(1, "a", "closed")] }).out)).toContain("branch:a");
+  });
+
+  test("CLI: a closed PR whose head repo is unknown (deleted fork) is no evidence: not a candidate", () => {
+    const gh = { ...EMPTY, branches: [br("a")], pulls: [{ number: 1, state: "closed", head: { ref: "a", sha: SHA, repo: null } }] };
+    expect(keysOf(cleanupRun(["o/r"], gh).out)).not.toContain("branch:a");
+  });
+
+  test("CLI: the newest artifact of a name is judged among unexpired ones: an expired newest leaves the last usable one kept", () => {
+    const gh = { ...EMPTY, artifacts: { total_count: 2, artifacts: [art(1, "a", 40), art(2, "a", 35, { expired: true })] } };
+    expect(keysOf(cleanupRun(["o/r"], gh).out)).not.toContain("artifact:1");
   });
 
   test("CLI: a key whose DELETE argv cannot be built refuses the whole run before the first write", () => {

@@ -78,6 +78,10 @@ if (named.length || all.length) {
   // every argv is built before the first write: a malformed key or id throws here, with nothing written
   const argvs = new Map<string, string[]>();
   try { for (const k of todo) argvs.set(k, delArgv(slug, k)); } catch (e) { console.error(`refused, nothing written: ${(e as Error).message}`); process.exit(2); }
+  // secrets before environments: deleting an environment deletes its secrets, so a later secret DELETE would fail
+  const ORDER: Kind[] = ["branch", "cache", "artifact", "secret", "env", "key"];
+  // a kind missing from ORDER would drop its keys silently: refuse instead
+  if (todo.some((k) => !ORDER.includes(parseKey(k)!.kind)) || KINDS.some((k) => !ORDER.includes(k))) { console.error("refused, nothing written: a kind has no delete order"); process.exit(2); }
   // From here on something may be written: every outcome exits 0 or 1, never 2.
   /** D9: the keys of one kind still listed on a fresh, fully paged read, or why it could not be read. */
   const present = (kind: Kind): Set<string> | { err: string } => {
@@ -92,8 +96,6 @@ if (named.length || all.length) {
   };
   console.log(`repo-create: cleanup of ${slug}\n\n| key | result |\n|---|---|`);
   let bad = false;
-  // secrets before environments: deleting an environment deletes its secrets, so a later secret DELETE would fail
-  const ORDER: Kind[] = ["branch", "cache", "artifact", "secret", "env", "key"];
   const left = ORDER.flatMap((kind) => todo.filter((k) => parseKey(k)!.kind === kind));
   for (const kind of ORDER) {
     const written: string[] = [];
@@ -133,4 +135,4 @@ console.log(`
 Candidates are never a verdict: unknown items are listed above as FAIL or unknown and are never candidates.
 - Branches: a closed PR whose head is the branch's head, and no open PR. A branch with no PR is only ever listed as review (stale) or unknown.
 - Environments: deleting one also deletes its secrets and protection rules.
-Delete with --delete <key>... (keys as printed) or --delete-all <kind>=<N> (N = the count above); anything that is no longer a candidate refuses the whole run.`);
+Delete with --delete <key> [--delete <key>]... (keys as printed) or --delete-all <kind>=<N> (N = the count above); anything that is no longer a candidate refuses the whole run.`);

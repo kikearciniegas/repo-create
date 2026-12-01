@@ -111,13 +111,14 @@ export function candidates(i: Input): Cand[] {
   const out: Cand[] = [];
   const add = (kind: Kind, id: string | number, ev: string, reason: string) => out.push({ key: `${kind}:${id}`, kind, ev, reason });
   const pulls = ok(i.pulls) ? i.pulls : null;
-  const own = (p: any) => !p.head?.repo || p.head.repo.full_name === i.slug; // a fork's PR is no evidence about this repo's branch
+  const own = (p: any) => p.head?.repo?.full_name === i.slug; // a fork's PR (or one whose head repo is gone) is no evidence about this repo's branch
 
   if (ok(i.branches) && pulls) for (const b of i.branches) {
     const name = String(b?.name ?? ""), sha = b?.commit?.sha;
     if (!name || !sha || name === i.defaultBranch || b.protected !== false) continue;
     const mine = pulls.filter((p) => p?.head?.ref === name);
     if (mine.some((p) => p.state === "open")) continue;
+    if (pulls.some((p) => p?.state === "open" && p.base?.ref === name)) continue; // deleting a base closes the stacked PR
     const done = mine.find((p) => p.state === "closed" && own(p) && p.head?.sha === sha);
     if (done) add("branch", name, `PR #${done.number} closed, same head ${String(sha).slice(0, 7)}`, "closed PR, no new commits");
   }
@@ -129,7 +130,7 @@ export function candidates(i: Input): Cand[] {
   }
   if (ok(i.artifacts)) {
     const newest = new Map<string, number>();
-    for (const a of i.artifacts) newest.set(a.name, Math.max(newest.get(a.name) ?? -Infinity, new Date(a.created_at).getTime() || 0));
+    for (const a of i.artifacts) if (a?.expired === false) newest.set(a.name, Math.max(newest.get(a.name) ?? -Infinity, new Date(a.created_at).getTime() || 0));
     for (const a of i.artifacts) {
       const t = new Date(a?.created_at).getTime();
       if (a?.expired !== false || Number.isNaN(t) || !Number.isInteger(a.id) || days(a.created_at, i.now) < ARTIFACT_DAYS) continue;
