@@ -404,6 +404,29 @@ describe("launch.ts: extras", () => {
     expect(r.writes).not.toMatch(/visibility|[ \[]private[=\]]|-[fF] name=|security-policy/i); // private-vulnerability-reporting is a legitimate path
   });
 
+  // The second audit reads the repo as private (n.a. rows) or lacks a row: not a pass, so PUBLIC BUT INCOMPLETE, exit 1, no visibility write.
+  const noRepoWrite = { repo: { ...PUBLIC, security_and_analysis: SA(true) } }; // secret-scanning already passes: no repo PATCH ends the seq
+  const repoGets = (lag: number, tail: unknown) => ({ repo__seq: [...Array(lag).fill({ ...PUBLIC, security_and_analysis: SA(true) }), tail] });
+  test("E7 the second audit reads the repo as private (rows n.a.): PUBLIC BUT INCOMPLETE, exit 1, no visibility write", () => {
+    const probe = extrasSession(noRepoWrite).run(XGO);
+    const n = lines(probe.calls).filter((l) => l === "api repos/o/prod").length; // repo GETs of a whole run: the last one is the second audit's
+    expect(probe.status).toBe(0);
+    const priv = { ...NEW, security_and_analysis: SA(true) };
+    const r = extrasSession({ ...repoGets(n - 1, priv) }).run(XGO);
+    expect(r.out).toContain("PUBLIC BUT INCOMPLETE");
+    expect(r.out).toMatch(/PUBLIC BUT INCOMPLETE: secret-scanning: private: .*private-vuln-reporting: private repo/s); // the n.a. rows' own evidence
+    expect(r.status).toBe(1);
+    expect(r.writes).not.toMatch(/visibility|[ \[]private[=\]]|-[fF] name=/);
+  });
+
+  test("E8 a row missing from the second audit is not a pass: PUBLIC BUT INCOMPLETE, exit 1", () => {
+    // the apply of the failing rows ran (pvr fixed); then the second audit is cut off from the repo answer: fork-pr-policy etc. missing
+    const n = lines(extrasSession(noRepoWrite).run(XGO).calls).filter((l) => l === "api repos/o/prod").length;
+    const r = extrasSession({ ...repoGets(n - 1, { __err: "x" }) }).run(XGO);
+    expect(r.out).toMatch(/PUBLIC BUT INCOMPLETE|UNVERIFIED/);
+    expect(r.status).toBe(1);
+  });
+
   test("E3 extras on a private repo, without --path, or with a --confirm that is not the slug: exit 2, nothing written", () => {
     const priv = extrasSession({ repo: { ...NEW } }).run(XGO);
     expect(priv.status).toBe(2);
