@@ -9,6 +9,8 @@ import { dirname, join } from "node:path";
 export const AUDIT = join(import.meta.dir, "../skills/repo-create/scripts/audit.ts");
 export const APPLY = join(import.meta.dir, "../skills/repo-create/scripts/apply.ts");
 export const SECRETS = join(import.meta.dir, "../skills/repo-create/scripts/secrets.ts");
+export const CLEANUP = join(import.meta.dir, "../skills/repo-create/scripts/cleanup.ts");
+export const ARCHIVE = join(import.meta.dir, "../skills/repo-create/scripts/archive.ts");
 
 // Hermetic: a leaked GIT_DIR (a hook, a worktree) would point every git call
 // below at the caller's repository.
@@ -83,6 +85,8 @@ export const GH_BASE: Record<string, unknown> = {
 // exists (a fleet), and \`repo clone o/<name> <dir>\` clones "$GH_DIR/../<name>". A "<name>.err" file makes that endpoint fail with its text.
 // A write (\`api -X <M> <path> …\`) is logged to writes.log with its stdin, and
 // changes the server state only if "<name>.after.json" exists (never by itself).
+// Paging: \`page=N\` (N >= 2) answers "<name>.pageN.json" if it exists, else an empty page ("<name>.empty.json": the
+// answer with every array emptied), so a pager that reads until an empty page terminates.
 export const FAKE_GH = `#!/bin/sh
 echo "$*" >> "$GH_DIR/calls.log"
 if [ "$1" = repo ] && [ "$2" = list ]; then cat "$GH_DIR/repolist.json" 2>/dev/null || exit 1; exit 0; fi
@@ -131,6 +135,9 @@ case "$p" in
   users/o) f=whois ;;
   user) f=user ;;
   */protection) f=protection ;;
+  repos/o/r/branches*) f=branches ;;
+  repos/o/r/pulls*) f=pulls ;;
+  repos/o/r/git/refs/heads/*) f=refs ;;
   gitignore/templates/Node) f=gitignore ;;
   *) exit 1 ;;
 esac
@@ -142,9 +149,16 @@ if [ -n "$w" ]; then
 fi
 if [ -f "$GHD/$f.err" ]; then cat "$GHD/$f.err" >&2; exit 1; fi
 [ -f "$GHD/$f.json" ] || exit 1
+pg=1; case "$p" in *[?\\&]page=*) pg=\${p##*page=}; pg=\${pg%%&*} ;; esac
+if [ "$pg" -ge 2 ] 2>/dev/null; then
+  if [ -f "$GHD/$f.page$pg.json" ]; then cat "$GHD/$f.page$pg.json"; else cat "$GHD/$f.empty.json"; fi
+  exit 0
+fi
 cat "$GHD/$f.json"
 `;
 
+/** The same answer with every array emptied (total_count kept): what a page past the end looks like. */
+const emptied = (v: unknown): unknown => Array.isArray(v) ? [] : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, Array.isArray(x) ? [] : x])) : v;
 /** Write the fake gh's answers; `{ __err: text }` makes that endpoint fail with `text` on stderr;
  *  `__after: value` (beside the answer or the `__err`) is what the endpoint answers once written;
  *  `__wfail: text` makes a write to it exit 1 with `text`; `__wbreak: true` makes a write remove the repo's .git,
@@ -152,6 +166,9 @@ cat "$GHD/$f.json"
 export function writeGh(ghDir: string, bin: string, gh: Record<string, unknown | null>) {
   for (const [k, v] of Object.entries({ ...GH_BASE, ...gh })) {
     if (v == null) continue;
+    const pg = /^(.+)__page(\d+)$/.exec(k); // \`<key>__page2\`: what page 2 of <key> answers
+    if (pg) { writeFileSync(join(ghDir, `${pg[1]}.page${pg[2]}.json`), JSON.stringify(v)); continue; }
+    if (!(v as any).__err) writeFileSync(join(ghDir, `${k}.empty.json`), JSON.stringify(emptied(v)));
     const { __err: e, __after: after, __wfail: wfail, __wbreak: wbreak, ...rest } = v as any;
     const marked = [after, wfail, wbreak].some((x) => x !== undefined);
     writeFileSync(join(ghDir, e ? `${k}.err` : `${k}.json`), e ?? JSON.stringify(marked ? rest : v));
@@ -282,5 +299,16 @@ export function harness(root: string) {
     const read = (f: string) => readFileSync(join(ghDir, f), "utf8");
     return { status: r.status ?? -1, out: r.stdout + r.stderr, rows: new Map(), calls: read("calls.log"), writes: read("writes.log"), path: bin };
   }
-  return { audit, apply, ownerAudit, fleet, secretsRun };
+  /** `<script> <args>` against the fake gh, like secretsRun. */
+  const scriptRun = (script: string) => (args: string[], gh: Record<string, unknown | null> = {}): Result => {
+    const dir = join(root, `s${n++}`), ghDir = join(dir, "gh"), bin = join(dir, "bin");
+    for (const d of [ghDir, bin]) mkdirSync(d, { recursive: true });
+    writeGh(ghDir, bin, gh);
+    const r = spawnSync(process.execPath, [script, ...args], { cwd: dir,
+      env: { ...env, PATH: `${bin}:${env.PATH}`, GH_DIR: ghDir, TMPDIR: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }, encoding: "utf8" });
+    const read = (f: string) => readFileSync(join(ghDir, f), "utf8");
+    return { status: r.status ?? -1, out: r.stdout + r.stderr, rows: new Map(), calls: read("calls.log"), writes: read("writes.log"), path: bin };
+  };
+  const cleanupRun = scriptRun(CLEANUP), archiveRun = scriptRun(ARCHIVE);
+  return { audit, apply, ownerAudit, fleet, secretsRun, cleanupRun, archiveRun };
 }

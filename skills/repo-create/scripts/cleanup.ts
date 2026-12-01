@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Rafael Arciniegas
+// `cleanup.ts <owner/name>`: lists the deletion candidates of one repo (stale branches, per-PR caches, old artifacts,
+// unused environments, orphan deploy keys, unused secrets), read-only. `--delete <key>` and `--delete-all <kind>=<N>`
+// name what to delete; candidates are recomputed at that moment and anything not a live candidate refuses the whole run.
+// Exit 0 = a listing was printed; 2 = nothing written (usage, refusal, unreadable repo).
+import { ghGet } from "./lib/gh.ts";
+import { candidates, envUse, KINDS, refuse, type Cand, type Kind, type Src } from "./lib/delete.ts";
+import { inventory, list, msgOf } from "./lib/inventory.ts";
+
+const usage = (code: number): never => {
+  console.error("usage: bun cleanup.ts <owner/name>                      # list candidates (read-only)\n       bun cleanup.ts <owner/name> --delete <kind:id>...   # keys exactly as listed\n       bun cleanup.ts <owner/name> --delete-all <kind>=<N> # N = the live candidate count of that kind");
+  process.exit(code);
+};
+const argv = process.argv.slice(2);
+let slug = "";
+const named: string[] = [], all: [Kind, number][] = [];
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (a === "--delete") named.push(argv[++i] ?? usage(2));
+  else if (a === "--delete-all") {
+    const m = /^(\w+)=(\d+)$/.exec(argv[++i] ?? usage(2));
+    if (!m || !KINDS.includes(m[1] as Kind)) usage(2);
+    all.push([m![1] as Kind, Number(m![2])]);
+  } else if (a === "-h" || a === "--help") usage(0);
+  else if (!slug && !a.startsWith("-")) slug = a;
+  else usage(2);
+}
+if (!slug) usage(2);
+if (!/^[\w.-]+\/[\w.-]+$/.test(slug)) { console.error(`not an owner/name: ${slug}`); process.exit(2); }
+
+const repo = ghGet(`repos/${slug}`);
+if (!repo.ok) { console.error(repo.msg.split("\n")[0]); process.exit(2); }
+const defaultBranch: string = repo.data?.default_branch ?? "";
+if (!defaultBranch) { console.error(`cannot read the default branch of ${slug}`); process.exit(2); }
+
+/** Everything is fetched fresh on every run: a delete never trusts an earlier listing. */
+const fails: string[] = [];
+const get = (label: string, path: string, key: string): Src<any> => {
+  const r = list(`repos/${slug}/${path}`, key);
+  if (r.ok) return r.items;
+  fails.push(`${label}: ${msgOf(r)}`);
+  return { err: msgOf(r) };
+};
+const inv = inventory(slug, repo.data?.owner?.type === "Organization", defaultBranch);
+const secretFails = inv.section.notes.filter((n) => !n.startsWith("organization secrets") && /FAIL:|blocked by plan/.test(n));
+const input = {
+  slug, defaultBranch, now: new Date(),
+  branches: get("branches", "branches", ""), pulls: get("pull requests", "pulls?state=all", ""),
+  caches: get("caches", "actions/caches", "actions_caches"), artifacts: get("artifacts", "actions/artifacts", "artifacts"),
+  envs: get("environments", "environments", "environments"), keys: get("deploy keys", "keys", ""),
+  secrets: secretFails.length ? { err: secretFails.join("; ") } : inv.section.items, wf: inv.wf,
+};
+const live: Cand[] = candidates(input);
+
+if (named.length || all.length) {
+  const why = refuse(named, live, all);
+  if (why) { console.error(`refused, nothing written: ${why}`); process.exit(2); }
+  console.error("refused, nothing written: deleting is not implemented in this version"); // T4 replaces this line
+  process.exit(2);
+}
+
+const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
+console.log(`repo-create: cleanup candidates for ${slug} (read-only; nothing written)\n`);
+console.log("| key | why | evidence |\n|---|---|---|");
+for (const c of live) console.log(`| ${[c.key, c.reason, c.ev].map(cell).join(" | ")} |`);
+if (!live.length) console.log("(no candidates)");
+console.log("");
+for (const k of KINDS) console.log(`- ${k}: ${live.filter((c) => c.kind === k).length}`);
+const notes = [...fails, ...secretFails.map((n) => `secrets: ${n}`)];
+const eu = envUse(input.wf);
+if ("unknown" in eu) notes.push(`environments: unknown (${eu.unknown}), none is a candidate`);
+for (const n of notes) console.log(`\n- FAIL/unknown: ${cell(n)}`);
+console.log(`
+Candidates are never a verdict: unknown items are listed above as FAIL or unknown and are never candidates.
+- Branches: a closed PR whose head is the branch's head, and no open PR. Branches without a PR are not candidates (their age is not fetched).
+- Environments: deleting one also deletes its secrets and protection rules.
+- Organization secrets are never candidates.
+Delete with --delete <key>... (keys as printed) or --delete-all <kind>=<N> (N = the count above); anything that is no longer a candidate refuses the whole run.`);

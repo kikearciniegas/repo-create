@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Rafael Arciniegas
+// Pure deletion decisions for cleanup.ts: which already-fetched items are candidates (D2-D7), whether a delete request
+// names only live candidates, and the gh argv for one key. No I/O. Rule: when unsure, it is not a candidate.
+import { STALE_MONTHS, stale } from "./fleet.ts";
+import type { Files } from "./inventory.ts";
+import type { Item } from "./secrets.ts";
+
+export const ARTIFACT_DAYS = 30; // a choice (owner, 2026-11-30)
+export const KINDS = ["branch", "cache", "artifact", "env", "secret", "key"] as const;
+export type Kind = (typeof KINDS)[number];
+export type Cand = { key: string; kind: Kind; ev: string; reason: string };
+/** A fetched list, or the reason it could not be read: an unreadable source yields no candidate of its kind. */
+export type Src<T> = T[] | { err: string };
+export type Input = {
+  slug: string; defaultBranch: string; now: Date;
+  branches: Src<any>; pulls: Src<any>; caches: Src<any>; artifacts: Src<any>; envs: Src<any>; keys: Src<any>;
+  secrets: Src<Item>; wf: Files;
+};
+
+const NUM = /^\d+$/;
+/** `<kind>:<id>` exactly as the listing prints it (D1). Null = not a key. */
+export function parseKey(s: string): { kind: Kind; id: string } | null {
+  const i = s.indexOf(":");
+  if (i < 1) return null;
+  const kind = s.slice(0, i) as Kind, id = s.slice(i + 1);
+  if (!KINDS.includes(kind) || !id) return null;
+  if ((kind === "cache" || kind === "artifact" || kind === "key") && !NUM.test(id)) return null;
+  if (kind === "secret" && !/^(repo|dependabot|env:.+)\/[^/]+$/.test(id)) return null;
+  return { kind, id };
+}
+
+/** Environment names the workflow files use, or why that cannot be known (a `${{` name, an unparseable file, unreadable files). */
+export function envUse(wf: Files): { names: Set<string> } | { unknown: string } {
+  if ("err" in wf) return { unknown: "workflows unreadable" };
+  const names = new Set<string>();
+  for (const { path, text } of wf) {
+    let doc: any;
+    try { doc = Bun.YAML.parse(text); } catch { return { unknown: `${path} unparseable` }; }
+    const jobs = doc && typeof doc === "object" ? doc.jobs : undefined;
+    if (!jobs || typeof jobs !== "object") continue;
+    for (const j of Object.values(jobs) as any[]) {
+      const e = j?.environment;
+      if (e == null) continue;
+      const n = typeof e === "string" ? e : typeof e?.name === "string" ? e.name : null;
+      if (n === null || n.includes("${{")) return { unknown: `${path} builds an environment name dynamically` };
+      names.add(n.toLowerCase()); // GitHub ignores case in environment names
+    }
+  }
+  return { names };
+}
+
+const days = (iso: string, now: Date) => (now.getTime() - new Date(iso).getTime()) / 86400e3;
+const ok = <T>(s: Src<T>): s is T[] => Array.isArray(s);
+const ymd = (iso: string) => iso.slice(0, 10);
+
+export function candidates(i: Input): Cand[] {
+  const out: Cand[] = [];
+  const add = (kind: Kind, id: string | number, ev: string, reason: string) => out.push({ key: `${kind}:${id}`, kind, ev, reason });
+  const pulls = ok(i.pulls) ? i.pulls : null;
+  const own = (p: any) => !p.head?.repo || p.head.repo.full_name === i.slug; // a fork's PR is no evidence about this repo's branch
+
+  if (ok(i.branches) && pulls) for (const b of i.branches) {
+    const name = String(b?.name ?? ""), sha = b?.commit?.sha;
+    if (!name || !sha || name === i.defaultBranch || b.protected !== false) continue;
+    const mine = pulls.filter((p) => p?.head?.ref === name);
+    if (mine.some((p) => p.state === "open")) continue;
+    const done = mine.find((p) => p.state === "closed" && own(p) && p.head?.sha === sha);
+    if (done) add("branch", name, `PR #${done.number} closed, same head ${String(sha).slice(0, 7)}`, "closed PR, no new commits");
+  }
+  if (ok(i.caches) && pulls) for (const c of i.caches) {
+    const m = /^refs\/pull\/(\d+)\//.exec(String(c?.ref ?? ""));
+    if (!m || !Number.isInteger(c.id)) continue;
+    const pr = pulls.find((p) => String(p.number) === m[1]);
+    if (pr?.state === "closed") add("cache", c.id, `${c.ref}, ${c.size_in_bytes ?? "?"} B`, `PR #${m[1]} is closed`);
+  }
+  if (ok(i.artifacts)) {
+    const newest = new Map<string, number>();
+    for (const a of i.artifacts) newest.set(a.name, Math.max(newest.get(a.name) ?? -Infinity, new Date(a.created_at).getTime() || 0));
+    for (const a of i.artifacts) {
+      const t = new Date(a?.created_at).getTime();
+      if (a?.expired !== false || Number.isNaN(t) || !Number.isInteger(a.id) || days(a.created_at, i.now) < ARTIFACT_DAYS) continue;
+      if (t >= newest.get(a.name)!) continue; // the newest of its name (a tie keeps both)
+      add("artifact", a.id, `${a.name}, ${ymd(a.created_at)}, ${a.size_in_bytes ?? "?"} B`, `older than ${ARTIFACT_DAYS} days, not the newest of its name`);
+    }
+  }
+  const use = envUse(i.wf);
+  if (ok(i.envs) && "names" in use) for (const e of i.envs) {
+    if (typeof e?.name === "string" && !use.names.has(e.name.toLowerCase())) add("env", e.name, "no `environment:` names it", "not used by the default branch's workflows");
+  }
+  if (ok(i.keys)) for (const k of i.keys) {
+    if (!Number.isInteger(k?.id) || !("last_used" in k)) continue; // a missing field is unknown
+    if (k.last_used === null) add("key", k.id, `${k.title ?? ""}, never used`, "never used");
+    else if (typeof k.last_used === "string" && stale(k.last_used, i.now)) add("key", k.id, `${k.title ?? ""}, last used ${ymd(k.last_used)}`, `unused for ${STALE_MONTHS} months`);
+  }
+  if (ok(i.secrets)) for (const s of i.secrets) {
+    if (s.used !== "unused") continue; // unknown (...) and org scopes are never candidates
+    const sc = s.scope === "repo" || s.scope === "dependabot" ? s.scope : /^environment .+/.test(s.scope) ? `env:${s.scope.slice(12)}` : null;
+    if (sc) add("secret", `${sc}/${s.name}`, `updated ${s.updated ? ymd(s.updated) : "?"}`, "not referenced by the default branch's workflows");
+  }
+  return out;
+}
+
+/** "" when every named key is a live candidate and every `kind=N` count equals the live count of that kind; else why not. */
+export function refuse(named: string[], live: Cand[], all: [Kind, number][] = []): string {
+  const keys = new Set(live.map((c) => c.key)), bad: string[] = [];
+  for (const n of named) {
+    if (!parseKey(n)) bad.push(`${n} (not a key)`);
+    else if (!keys.has(n)) bad.push(`${n} (not a current candidate)`);
+  }
+  for (const [k, n] of all) {
+    const have = live.filter((c) => c.kind === k).length;
+    if (n !== have) bad.push(`${k}=${n} (live count is ${have})`);
+  }
+  return bad.join(", ");
+}
+
+const seg = (s: string) => {
+  const parts = s.split("/").map(encodeURIComponent);
+  if (parts.some((p) => p === "" || p === "." || p === "..")) throw new Error(`unsafe path segment in ${s}`);
+  return parts.join("/");
+};
+/** The `gh` argv that deletes one key (D1 ids; branch names URI-encoded per segment). */
+export function delArgv(slug: string, key: string): string[] {
+  const k = parseKey(key);
+  if (!k) throw new Error(`not a key: ${key}`);
+  const r = `repos/${slug}`;
+  const path = {
+    branch: () => `${r}/git/refs/heads/${seg(k.id)}`,
+    cache: () => `${r}/actions/caches/${k.id}`,
+    artifact: () => `${r}/actions/artifacts/${k.id}`,
+    env: () => `${r}/environments/${seg(k.id)}`,
+    key: () => `${r}/keys/${k.id}`,
+    secret: () => {
+      const j = k.id.lastIndexOf("/"), scope = k.id.slice(0, j), name = seg(k.id.slice(j + 1));
+      return scope === "repo" ? `${r}/actions/secrets/${name}` : scope === "dependabot" ? `${r}/dependabot/secrets/${name}` : `${r}/environments/${seg(scope.slice(4))}/secrets/${name}`;
+    },
+  }[k.kind]();
+  return ["api", "-X", "DELETE", path];
+}
+
+/** D9: what a re-read of the collection says about each written key. `after` = the keys still listed, or why the read failed. */
+export function readback(written: string[], after: Set<string> | { err: string }): { key: string; verdict: string }[] {
+  return written.map((key) => ({ key, verdict: "err" in after ? `UNVERIFIED: ${after.err.trim().split("\n")[0] || "failed"}` : after.has(key) ? "FAILED: still present" : "gone" }));
+}
