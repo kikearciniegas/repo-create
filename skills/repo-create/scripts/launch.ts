@@ -1,33 +1,40 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Rafael Arciniegas
-// `launch.ts <owner/name> --name <product> [--step rename|remotes] [--confirm <owner/name>] [--from <old-name>]`: the launch
+// `launch.ts <owner/name> --name <product> [--step rename|remotes|flip] [--confirm <owner/name>] [--from <old-name>] [--rotated <fp>]...`: the launch
 // of a private development repo under its product name, one step per run, the state read from GitHub every time. Without
 // --step it lists the state of every step (read-only). `remotes` only PRINTS commands. Writes go through `gh api -X` only.
 // Exit 0 = a listing was printed, or the write read back as wanted (also "already so"); 1 = a write was attempted and failed or
 // did not read back (FAILED, UNVERIFIED); 2 = nothing was written (usage, refusal, an unreadable precondition).
-import { ghGet } from "./lib/gh.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ghGet, run } from "./lib/gh.ts";
+import { checkRotated, scanMirror, type Finding } from "./lib/leaks.ts";
 import { PREFIX, RANDOMISH } from "./lib/names.ts";
 import { apiWrite, readBack, slugGuard } from "./lib/repoid.ts";
 import { remotesReport } from "./lib/clones.ts";
 
-const STEPS = ["rename", "remotes"] as const;
+const STEPS = ["rename", "remotes", "flip"] as const;
 type Step = (typeof STEPS)[number];
 const usage = (code: number): never => {
   console.error(`usage: bun launch.ts <owner/name> --name <product>                                  # list the state of every step (read-only)
        bun launch.ts <owner/name> --name <product> --step rename [--confirm <owner/name>]  # --confirm must equal the slug (the old one)
-       bun launch.ts <owner/new-name> --name <product> --step remotes --from <old-name>   # prints commands, writes nothing`);
+       bun launch.ts <owner/new-name> --name <product> --step remotes --from <old-name>   # prints commands, writes nothing
+       bun launch.ts <owner/product> --name <product> --step flip [--rotated <fingerprint>]... [--confirm <owner/product>]  # private -> public, one-way; no --confirm runs the gates only`);
   process.exit(code);
 };
 const refuse = (msg: string): never => { console.error(`refused, nothing written: ${msg}`); process.exit(2); };
 
 const argv = process.argv.slice(2);
 let slug = "", name = "", step = "", from = "", confirm: string | undefined;
+const rotated: string[] = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--name") name = argv[++i] ?? usage(2);
   else if (a === "--step") step = argv[++i] ?? usage(2);
   else if (a === "--from") from = argv[++i] ?? usage(2);
   else if (a === "--confirm") confirm = argv[++i] ?? usage(2);
+  else if (a === "--rotated") rotated.push(argv[++i] ?? usage(2));
   else if (a === "-h" || a === "--help") usage(0);
   else if (!slug && !a.startsWith("-")) slug = a;
   else usage(2);
@@ -39,6 +46,7 @@ if (!nameOk(name)) { console.error(`--name must be 1-100 of A-Z a-z 0-9 . _ -, n
 if (RANDOMISH.test(name) || PREFIX.test(name)) { console.error(`--name ${name} is a development name or starts with a private folder label, not a product name`); process.exit(2); }
 if (confirm !== undefined && (!step || confirm !== slug)) refuse(confirm === slug ? "--confirm needs --step" : `--confirm ${confirm} is not ${slug}`);
 if (step === "remotes" && !nameOk(from)) usage(2);
+if (rotated.length && step !== "flip") usage(2);
 
 const owner = slug.split("/")[0], now = slug.split("/")[1];
 const repo = ghGet(`repos/${slug}`);
@@ -51,6 +59,33 @@ if (guard) refuse(guard);
 const isNamed = String(d.name).toLowerCase() === name.toLowerCase();
 const target = `${owner}/${name}`;
 
+const KEEP = /^refs\/(heads\/|tags\/|pull\/\d+\/head$)/;
+/** Mirror-clone the repo, scan it, and (when asked) compare its heads, tags and PR heads with what the remote lists now; the temp dir
+ *  is removed whatever happens. `why` = the scan did not complete; `moved` = a ref differs from the remote. */
+const mirrorScan = (checkRefs: boolean): { why: string; findings: Finding[]; moved: string } => {
+  const tmp = mkdtempSync(join(tmpdir(), "repo-create-launch-"));
+  try {
+    const m = join(tmp, "mirror");
+    const c = run("gh", ["repo", "clone", slug, m, "--", "--mirror"]);
+    if (!c.ok) return { why: `clone failed: ${c.err.trim().split("\n")[0]}`, findings: [], moved: "" };
+    const s = scanMirror(m);
+    if (s.verdict === "refused") return { why: s.why, findings: [], moved: "" };
+    let moved = "";
+    if (checkRefs) {
+      const mine = run("git", ["-C", m, "for-each-ref", "--format=%(objectname) %(refname)"]);
+      const theirs = run("git", ["-C", m, "ls-remote", "origin"]);
+      if (!mine.ok || !theirs.ok) moved = `cannot compare refs: ${(mine.ok ? theirs : mine).err.trim().split("\n")[0]}`;
+      else {
+        const norm = (t: string) => t.split("\n").map((l) => l.replace("\t", " ")).filter((l) => KEEP.test(l.split(" ")[1] ?? "") && !l.endsWith("^{}"));
+        const a = new Set(norm(mine.out)), b = new Set(norm(theirs.out));
+        const diff = [...new Set([...a, ...b].filter((l) => a.has(l) !== b.has(l)).map((l) => l.split(" ")[1]))];
+        if (diff.length) moved = `refs moved since the scan (${diff.slice(0, 5).join(", ")}${diff.length > 5 ? ", ..." : ""}); re-run`;
+      }
+    }
+    return { why: "", findings: s.verdict === "findings" ? s.findings : [], moved };
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+};
+
 /** "" when the product name is free under the owner; else why not. A 404 is "no repo visible to this token", which the PATCH itself re-checks. */
 const targetTaken = (): string => {
   const t = ghGet(`repos/${target}`);
@@ -61,6 +96,41 @@ if (step === "remotes") {
   if (!isNamed) refuse(`${slug} is not named ${name} yet: run --step rename first`);
   console.log(remotesReport(`${owner}/${from}`, slug));
   process.exit(0);
+}
+
+if (step === "flip") {
+  if (d.private === false) { console.log(`already public: ${slug}; nothing written.\nNext: bun launch.ts ${slug} --name ${name} --step extras`); process.exit(0); }
+  if (d.private !== true) refuse(`cannot read the visibility of ${slug}`);
+  const lead = (r: { ok: boolean; why: string }) => (r.ok ? "pass" : `would refuse: ${r.why}`);
+  const named = { ok: isNamed, why: `${slug} is named ${d.name}, not ${name}: run --step rename first` };
+  // SECURITY.md on the default branch (the contents API answers for the default branch); its content is not read.
+  let sec = { ok: false, why: "no SECURITY.md at SECURITY.md, .github/SECURITY.md or docs/SECURITY.md" }, found = "";
+  for (const f of ["SECURITY.md", ".github/SECURITY.md", "docs/SECURITY.md"]) {
+    const g = ghGet(`repos/${slug}/contents/${f}`);
+    if (g.ok) { found = f; sec = { ok: true, why: "" }; break; }
+    if (g.kind !== "missing") { sec = { ok: false, why: `cannot read ${f}: ${g.msg.split("\n")[0]}` }; break; }
+  }
+  const sc = mirrorScan(confirm !== undefined);
+  const rot = sc.why ? "" : checkRotated(sc.findings, rotated);
+  const refsOk = confirm === undefined ? null : { ok: !sc.why && !sc.moved, why: sc.moved || "the scan did not complete" };
+  console.log(`repo-create: launch step flip for ${slug} (private -> public is one-way; nothing is written without --confirm ${slug})\n`);
+  console.log(`- private: pass`);
+  console.log(`- product-named: ${lead(named)}`);
+  console.log(`- security-policy: ${lead(sec)}${found ? ` (${found}; content not checked)` : ""}`);
+  console.log(`- history scan (mirror clone, every ref): ${sc.why ? `would refuse: ${sc.why}` : sc.findings.length ? `${sc.findings.length} finding(s)` : "pass (clean)"}`);
+  for (const f of sc.findings) console.log(`    ${f.fp} | ${f.rule} | ${f.file}:${f.line} | ${f.commit}`);
+  if (!sc.why) console.log(`- rotated: ${rot ? `would refuse: ${rot}` : sc.findings.length ? "pass (every finding named by --rotated)" : "pass (nothing to rotate)"}`);
+  if (refsOk) console.log(`- refs unchanged since the scan: ${lead(refsOk)}`);
+  console.log(`\nNot scanned: issues, releases, artifacts, the wiki, LFS objects (a mirror clone has none of them). Rotating a leaked secret is the owner's, outside this script.`);
+  const bad = [named, sec, { ok: !sc.why, why: sc.why }, { ok: !rot, why: rot }, refsOk].filter((g) => g && !g.ok).map((g) => g!.why);
+  if (confirm === undefined) { console.log(bad.length ? `\nWould refuse; fix the above, then run with --confirm ${slug}.` : `\nAll gates pass. Run with --confirm ${slug} to flip.`); process.exit(0); }
+  if (bad.length) refuse(bad.join("; "));
+  const w = apiWrite(["api", "-X", "PATCH", `repos/${slug}`, "-f", "visibility=public"]);
+  if (!w.ok) { console.log(`FAILED: ${w.err}`); process.exit(1); }
+  const back = readBack(id, (x) => x?.private === false);
+  if (back.verdict === "done") { console.log(`${slug} is now public, read back by id.\nNext: bun launch.ts ${slug} --name ${name} --step extras`); process.exit(0); }
+  console.log(back.verdict === "unknown" ? `UNVERIFIED: ${back.ev}` : `FAILED: the PATCH exited 0 but ${slug} is not public (${back.ev})`);
+  process.exit(1);
 }
 
 const taken = isNamed ? "" : targetTaken();
@@ -87,5 +157,5 @@ if (step === "rename") {
 console.log(`repo-create: launch state of ${slug} for the product name ${name} (read-only; nothing written)\n`);
 console.log(isNamed ? "- rename: done (already named " + name + ")" : taken ? `- rename: blocked (${taken})` : `- rename: pending (${slug} -> ${target}); run --step rename --confirm ${slug}`);
 console.log(isNamed ? `- remotes: ready; run --step remotes --from <old-name> (prints commands, writes nothing)` : "- remotes: after rename");
-console.log(`- flip: ${d.private === false ? "done (public)" : "pending (private); available after rename"}`);
+console.log(`- flip: ${d.private === false ? "done (public)" : `pending (private); after rename, run ${target} --step flip (runs the gates), then --confirm ${target}`}`);
 console.log(`- extras: after flip`);

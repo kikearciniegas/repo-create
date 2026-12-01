@@ -3,7 +3,7 @@
 // `launch.ts`: the listing, `rename` and `remotes` steps. Tests run the real CLI against the fake gh, which logs every call:
 // "nothing written" is proven from writes.log, never from an exit code.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -143,5 +143,119 @@ describe("launch.ts: listing, rename, remotes", () => {
     expect(b.status).toBe(2);
     const c = launchRun(["o/r", "--name", "prod", "--step", "remotes", "--from", "r"], {});
     expect(c.status).toBe(2); // the repo is not yet named prod
+  });
+});
+
+// flip: a repo named prod (served from the fake's `r` through the alias), private, with SECURITY.md, a source repo to mirror, and a clean scanner.
+const PUBLIC = { ...NEW, private: false };
+const FLIPPING = { repo: { ...NEW, __after: PUBLIC }, byid: { ...NEW, __after: PUBLIC }, contents_SECURITY_md: { name: "SECURITY.md" } };
+const flipSession = (gh: Record<string, unknown | null> = {}, opts: Parameters<typeof session>[2] = {}) => {
+  const s = session(LAUNCH, { ...FLIPPING, ...gh }, { source: { name: "prod" }, gitleaks: { exit: 0, report: [] }, alias: { "o/prod": "r" }, ...opts });
+  writeFileSync(join(s.dir, "gh", "alias.on"), "");
+  return s;
+};
+const FLIP = ["o/prod", "--name", "prod", "--step", "flip"];
+const GO = [...FLIP, "--confirm", "o/prod"];
+const PATCH = "WRITE PATCH repos/o/prod -f visibility=public";
+// The secret is built at run time (a literal would trip the commit-time secret scan) and must never reach the output.
+const SECRET = "SENTINEL" + "-secret-value";
+const finding = (fp: string) => ({ Fingerprint: fp, RuleID: "generic-api-key", File: "src/a.txt", StartLine: 3, Commit: "abc1234", Secret: SECRET, Match: SECRET });
+const FINDINGS = { exit: 2, report: [finding("fp-one"), finding("fp-two")] };
+
+describe("launch.ts: flip", () => {
+  test("12 not renamed (name is not --name): refused, nothing written", () => {
+    const r = flipSession({ repo: { ...REPO }, byid: { ...REPO } }).run(["o/r", "--name", "prod", "--step", "flip", "--confirm", "o/r"]);
+    expect(r.status).toBe(2);
+    expect(r.out).toContain("--step rename");
+    expect(r.writes).toBe("");
+  });
+
+  test("13 no SECURITY.md: refused, nothing written", () => {
+    const r = flipSession({ contents_SECURITY_md: null }).run(GO);
+    expect(r.status).toBe(2);
+    expect(r.out).toContain("no SECURITY.md");
+    expect(r.writes).toBe("");
+  });
+
+  test("14 already public: exit 0, nothing written", () => {
+    const r = flipSession({ repo: { ...PUBLIC }, byid: { ...PUBLIC } }).run(GO);
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("already public");
+    expect(r.writes).toBe("");
+  });
+
+  test("15 findings and no --rotated: the listing shows fingerprints, never the secret; --confirm exits 2, nothing written", () => {
+    const s = flipSession({}, { gitleaks: FINDINGS });
+    const l = s.run(FLIP);
+    expect(l.status).toBe(0);
+    expect(l.out).toContain("fp-one | generic-api-key | src/a.txt:3 | abc1234");
+    expect(l.out).toContain("would refuse");
+    expect(l.out).not.toContain("SENTINEL");
+    expect(l.writes).toBe("");
+    const c = s.run(GO);
+    expect(c.status).toBe(2);
+    expect(c.out).not.toContain("SENTINEL");
+    expect(c.writes).toBe("");
+  });
+
+  test("16 --rotated: unknown, duplicate, partial cover and a clean scan's stray fingerprint refuse; the exact cover proceeds", () => {
+    const s = flipSession({}, { gitleaks: FINDINGS });
+    const bad = (...rot: string[]) => s.run([...GO, ...rot.flatMap((x) => ["--rotated", x])]);
+    for (const rot of [["fp-one", "fp-two", "nope"], ["fp-one", "fp-one", "fp-two"], ["fp-one"]]) {
+      const r = bad(...rot);
+      expect(r.status, rot.join(",")).toBe(2);
+      expect(r.writes, rot.join(",")).toBe("");
+    }
+    const clean = flipSession().run([...GO, "--rotated", "fp-x"]);
+    expect(clean.status).toBe(2);
+    expect(clean.out).toContain("not a finding");
+    expect(clean.writes).toBe("");
+    const ok = bad("fp-one", "fp-two");
+    expect(ok.status).toBe(0);
+    expect(lines(ok.writes)).toEqual([PATCH]);
+  });
+
+  test("17 scanner failure (no binary, exit 126, exit 1 without a report): exit 2, nothing written, no temp dir left (also after a success)", () => {
+    const left = (dir: string) => readdirSync(dir).filter((f) => f.startsWith("repo-create-launch-"));
+    for (const g of [undefined, { exit: 126 }, { exit: 1 }]) {
+      const s = flipSession({}, { gitleaks: g as any });
+      const r = s.run(GO);
+      expect(r.status, JSON.stringify(g)).toBe(2);
+      expect(r.writes).toBe("");
+      expect(left(s.dir)).toEqual([]);
+    }
+    const s = flipSession();
+    expect(s.run(GO).status).toBe(0);
+    expect(left(s.dir)).toEqual([]);
+  });
+
+  test("18 a tip moves during the scan: exit 2, nothing written", () => {
+    const before = `git -C "$TMPDIR/prod" -c user.name=t -c user.email=1+t@users.noreply.github.com commit -q --allow-empty -m moved`;
+    const r = flipSession({}, { gitleaks: { exit: 0, report: [], before } }).run(GO);
+    expect(r.status).toBe(2);
+    expect(r.out).toContain("moved since the scan");
+    expect(r.writes).toBe("");
+  });
+
+  test("19 happy: a dry run writes nothing; --confirm sends one PATCH visibility=public, reads back by id, lists what was not scanned", () => {
+    const s = flipSession();
+    const dry = s.run(FLIP);
+    expect(dry.status).toBe(0);
+    expect(dry.writes).toBe("");
+    expect(dry.out).toContain("All gates pass");
+    expect(lines(dry.calls).every((l) => CALL.test(l))).toBe(true); // the dry run only reads
+    const r = s.run(GO);
+    expect(r.status).toBe(0);
+    expect(lines(r.writes)).toEqual([PATCH]);
+    expect(lines(r.calls)).toContain("api repositories/1");
+    for (const w of ["issues", "releases", "artifacts", "wiki", "LFS"]) expect(r.out).toContain(w);
+    expect(r.out).toContain("--step extras");
+  });
+
+  test("20 the PATCH exits 0 but the repo stays private: FAILED, exit 1", () => {
+    const r = flipSession({ repo: { ...NEW }, byid: { ...NEW } }).run(GO);
+    expect(lines(r.writes)).toEqual([PATCH]);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("FAILED");
   });
 });
