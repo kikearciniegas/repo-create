@@ -3,11 +3,12 @@
 // `launch.ts`: the listing, `rename` and `remotes` steps. Tests run the real CLI against the fake gh, which logs every call:
 // "nothing written" is proven from writes.log, never from an exit code.
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { harness, REPO } from "./fixture";
+import { blocker, oneWay } from "../skills/repo-create/scripts/lib/apply.ts";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "repo-create-launch-test-")));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -357,5 +358,97 @@ describe("launch.ts: flip", () => {
     expect(lines(r.writes)).toEqual(["WRITE PATCH repos/O/r -f name=prod"]);
     expect(r.out).not.toContain("FAILED");
     expect(r.status).toBe(0);
+  });
+});
+
+// extras: a public repo named prod (served through the alias) whose three public-only settings are off; the audit reads the local clone at @REPO@.
+const SA = (on: boolean) => ({ secret_scanning: { status: on ? "enabled" : "disabled" }, secret_scanning_push_protection: { status: on ? "enabled" : "disabled" } });
+const EXTRAS = {
+  repo: { ...PUBLIC, security_and_analysis: SA(false), __after: { ...PUBLIC, security_and_analysis: SA(true) } },
+  forkpub: { approval_policy: "first_time_contributors_new_to_github", __after: { approval_policy: "all_external_contributors" } },
+  pvr: { enabled: false, __after: { enabled: true } },
+};
+const extrasSession = (gh: Record<string, unknown | null> = {}, files: Record<string, string> = { "SECURITY.md": "Report privately.\n" }) => {
+  const s = session(LAUNCH, { ...EXTRAS, ...gh }, { localRepo: files, alias: { "o/prod": "r" } });
+  writeFileSync(join(s.dir, "gh", "alias.on"), "");
+  return s;
+};
+const XT = ["o/prod", "--name", "prod", "--step", "extras", "--path", "@REPO@", "--ref", "main"];
+const XGO = [...XT, "--confirm", "o/prod"];
+
+describe("launch.ts: extras", () => {
+  test("E1 extras happy: the three rows are applied through apply.ts (PUT/PATCH in writes.log), the second audit passes, exit 0, no visibility write", () => {
+    const s = extrasSession();
+    const dry = s.run(XT);
+    expect(dry.status).toBe(0);
+    expect(dry.writes).toBe("");
+    for (const row of ["fork-pr-policy", "secret-scanning", "private-vuln-reporting", "security-policy"]) expect(dry.out).toContain(row);
+    expect(dry.out).toContain("fetch");
+    const r = s.run(XGO);
+    const w = lines(r.writes);
+    expect(w.length).toBe(3);
+    expect(w).toContain("WRITE PUT repos/o/prod/actions/permissions/fork-pr-contributor-approval -f approval_policy=all_external_contributors");
+    expect(w.some((l) => l.startsWith("WRITE PATCH repos/o/prod ") && l.includes("secret_scanning][status]=enabled"))).toBe(true);
+    expect(w.some((l) => l.startsWith("WRITE PUT repos/o/prod/private-vulnerability-reporting"))).toBe(true);
+    expect(r.out).not.toContain("PUBLIC BUT INCOMPLETE");
+    expect(r.status).toBe(0);
+  });
+
+  test("E2 one extra still failing after the apply (and SECURITY.md absent): PUBLIC BUT INCOMPLETE naming both, exit 1, no private or visibility write, security-policy never run", () => {
+    const r = extrasSession({ pvr: { enabled: false } }, {}).run(XGO);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("PUBLIC BUT INCOMPLETE");
+    expect(r.out).toMatch(/PUBLIC BUT INCOMPLETE.*private-vuln-reporting/);
+    expect(r.out).toMatch(/PUBLIC BUT INCOMPLETE.*security-policy/);
+    expect(lines(r.writes).length).toBe(3); // the three runnable rows were attempted
+    expect(r.writes).not.toMatch(/visibility|[ \[]private[=\]]|-[fF] name=|security-policy/i); // private-vulnerability-reporting is a legitimate path
+  });
+
+  test("E3 extras on a private repo, without --path, or with a --confirm that is not the slug: exit 2, nothing written", () => {
+    const priv = extrasSession({ repo: { ...NEW } }).run(XGO);
+    expect(priv.status).toBe(2);
+    expect(priv.out).toContain("not public");
+    expect(priv.writes).toBe("");
+    const nopath = extrasSession().run(["o/prod", "--name", "prod", "--step", "extras", "--confirm", "o/prod"]);
+    expect(nopath.status).toBe(2);
+    expect(nopath.out).toContain("--path");
+    expect(nopath.writes).toBe("");
+    const bad = extrasSession().run([...XT, "--confirm", "o/other"]);
+    expect(bad.status).toBe(2);
+    expect(bad.writes).toBe("");
+    const stray = extrasSession().run(["o/prod", "--name", "prod", "--step", "flip", "--path", "@REPO@"]); // --path belongs to extras only
+    expect(stray.status).toBe(2);
+  });
+
+  test("E4 the pin: blocker/oneWay of lib/apply.ts refuse PATCH visibility, PATCH name, PATCH private, a transfer POST and DELETE", () => {
+    const calls = [
+      { method: "PATCH", path: "repos/o/r", fields: { visibility: "public" } },
+      { method: "PATCH", path: "repos/o/r", fields: { name: "x" } },
+      { method: "PATCH", path: "repos/o/r", fields: { private: true } },
+      { method: "PATCH", path: "repos/o/r", input: { private: false } },
+      { method: "POST", path: "repos/o/r/transfer", fields: { new_owner: "x" } },
+      { method: "DELETE", path: "repos/o/r" },
+    ];
+    for (const c of calls) {
+      expect(oneWay(c), JSON.stringify(c)).not.toBe("");
+      expect(blocker({ id: "x", status: "fail", ev: "e", apply: [c] }, "o/r", null), JSON.stringify(c)).toBe("one-way door");
+    }
+    expect(blocker({ id: "x", status: "fail", ev: "e", apply: [{ method: "PUT", path: "repos/o/r/private-vulnerability-reporting" }] }, "o/r", null)).toBe(""); // control
+  });
+
+  test("E5 static: no source of launch.ts, transfer.ts or the 3c libs holds a [\"repo\", rename|edit|transfer|delete|create|archive] argv", () => {
+    const SCRIPTS = join(import.meta.dir, "../skills/repo-create/scripts");
+    const BAD = /["'`]repo["'`]\s*,\s*["'`](rename|edit|transfer|delete|create|archive)["'`]/;
+    expect(BAD.test(`spawnSync("gh", ["repo", "rename", x])`)).toBe(true); // the pattern can fail
+    const files = ["launch.ts", "transfer.ts", "lib/clones.ts", "lib/leaks.ts", "lib/repoid.ts", "lib/audit-paths.ts"].map((f) => join(SCRIPTS, f)).filter(existsSync);
+    expect(files.length).toBeGreaterThanOrEqual(4);
+    for (const f of files) expect(BAD.test(readFileSync(f, "utf8")), f).toBe(false);
+  });
+
+  test("E6 sweep: rename, flip and extras without --confirm leave writes.log empty (and each really ran: exit 0)", () => {
+    const rename = launchRun(["o/r", "--name", "prod", "--step", "rename"], RENAMING);
+    const flip = flipSession().run(FLIP);
+    const extras = extrasSession().run(XT);
+    for (const [n, r] of Object.entries({ rename, flip, extras })) { expect(r.status, n).toBe(0); expect(r.writes, n).toBe(""); }
   });
 });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Rafael Arciniegas
-// `launch.ts <owner/name> --name <product> [--step rename|remotes|flip] [--confirm <owner/name>] [--from <old-name>] [--rotated <fp>]...`: the launch
+// `launch.ts <owner/name> --name <product> [--step rename|remotes|flip|extras] [--confirm <owner/name>] [--from <old-name>] [--rotated <fp>]... [--path <repo-path> [--ref <git-ref>]]`: the launch
 // of a private development repo under its product name, one step per run, the state read from GitHub every time. Without
 // --step it lists the state of every step (read-only). `remotes` only PRINTS commands. Writes go through `gh api -X` only.
 // Exit 0 = a listing was printed, or the write read back as wanted (also "already so"); 1 = a write was attempted and failed or
@@ -8,32 +8,37 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { blocker, type Row } from "./lib/apply.ts";
 import { ghGet, run } from "./lib/gh.ts";
 import { checkRotated, scanMirror, type Finding } from "./lib/leaks.ts";
 import { PREFIX, RANDOMISH } from "./lib/names.ts";
 import { apiWrite, readBack, slugGuard } from "./lib/repoid.ts";
 import { remotesReport } from "./lib/clones.ts";
 
-const STEPS = ["rename", "remotes", "flip"] as const;
+const STEPS = ["rename", "remotes", "flip", "extras"] as const;
 type Step = (typeof STEPS)[number];
 const usage = (code: number): never => {
   console.error(`usage: bun launch.ts <owner/name> --name <product>                                  # list the state of every step (read-only)
        bun launch.ts <owner/name> --name <product> --step rename [--confirm <owner/name>]  # --confirm must equal the slug (the old one)
        bun launch.ts <owner/new-name> --name <product> --step remotes --from <old-name>   # prints commands, writes nothing
-       bun launch.ts <owner/product> --name <product> --step flip [--rotated <fingerprint>]... [--confirm <owner/product>]  # private -> public, one-way; no --confirm runs the gates only`);
+       bun launch.ts <owner/product> --name <product> --step flip [--rotated <fingerprint>]... [--confirm <owner/product>]  # private -> public, one-way; no --confirm runs the gates only
+       bun launch.ts <owner/product> --name <product> --step extras --path <repo-path> [--ref <git-ref>] [--confirm <owner/product>]  # public-only settings via audit -> apply.ts; no --confirm lists them`);
   process.exit(code);
 };
 const refuse = (msg: string): never => { console.error(`refused, nothing written: ${msg}`); process.exit(2); };
 
 const argv = process.argv.slice(2);
-let slug = "", name = "", step = "", from = "", confirm: string | undefined;
+let slug = "", name = "", step = "", from = "", path = "", ref = "", confirm: string | undefined;
 const rotated: string[] = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--name") name = argv[++i] ?? usage(2);
   else if (a === "--step") step = argv[++i] ?? usage(2);
   else if (a === "--from") from = argv[++i] ?? usage(2);
+  else if (a === "--path") path = argv[++i] ?? usage(2);
+  else if (a === "--ref") ref = argv[++i] ?? usage(2);
   else if (a === "--confirm") confirm = argv[++i] ?? usage(2);
   else if (a === "--rotated") rotated.push(argv[++i] ?? usage(2));
   else if (a === "-h" || a === "--help") usage(0);
@@ -48,6 +53,8 @@ if (RANDOMISH.test(name) || PREFIX.test(name)) { console.error(`--name ${name} i
 if (confirm !== undefined && (!step || confirm !== slug)) refuse(confirm === slug ? "--confirm needs --step" : `--confirm ${confirm} is not ${slug}`);
 if (step === "remotes" && !nameOk(from)) usage(2);
 if (rotated.length && step !== "flip") usage(2);
+if ((path || ref) && step !== "extras") usage(2);
+if (step === "extras" && !path) { console.error("--step extras needs --path <repo-path> (the audit reads the tree through git)"); process.exit(2); }
 
 const owner = slug.split("/")[0], now = slug.split("/")[1];
 const repo = ghGet(`repos/${slug}`);
@@ -148,6 +155,37 @@ if (step === "flip") {
   process.exit(1);
 }
 
+if (step === "extras") {
+  if (d.private !== false) refuse(`${slug} is not public: run --step flip first`);
+  const EXTRA_IDS = ["fork-pr-policy", "secret-scanning", "private-vuln-reporting", "security-policy"];
+  const here = dirname(fileURLToPath(import.meta.url)), refArg = ref ? ["--ref", ref] : [];
+  const audit = (): { rows: Row[]; ci: string | null } | string => {
+    const r = spawnSync(process.execPath, [join(here, "audit.ts"), path, "--repo", slug, ...refArg, "--json"], { encoding: "utf8", maxBuffer: 1 << 28 });
+    if (r.status !== 0) return (r.stderr || `audit exited ${r.status}`).trim().split("\n")[0];
+    try { return JSON.parse(r.stdout); } catch { return "audit --json output not readable"; }
+  };
+  const show = (a: { rows: Row[] }) => EXTRA_IDS.map((x) => a.rows.find((r) => r.id === x)).map((r, i) => `- ${EXTRA_IDS[i]}: ${r ? `${r.status} (${r.ev})` : "not in the audit"}`).join("\n");
+  const before = audit();
+  if (typeof before === "string") refuse(`the audit cannot be read: ${before}`);
+  const b = before as { rows: Row[]; ci: string | null };
+  console.log(`repo-create: launch step extras for ${slug} (public-only settings; the audit reads the LOCAL ref ${ref || "of --path"} as it is: fetch the clone first; nothing is written without --confirm ${slug})\n`);
+  console.log(show(b));
+  // the failing rows apply.ts can run: never security-policy (a by-hand row), and none its own gates refuse (one refusal refuses the whole set)
+  const ids = EXTRA_IDS.filter((x) => { const r = b.rows.find((y) => y.id === x); return r && r.status === "fail" && !blocker(r, slug, b.ci); });
+  if (confirm === undefined) { console.log(ids.length ? `\nWould run apply.ts for: ${ids.join(", ")}. Run with --confirm ${slug}.` : "\nNothing apply.ts can run."); process.exit(0); }
+  if (ids.length) {
+    const r = spawnSync(process.execPath, [join(here, "apply.ts"), path, "--repo", slug, ...refArg, "--rows", ids.join(",")], { encoding: "utf8", maxBuffer: 1 << 28 });
+    process.stdout.write(`\n${r.stdout}`);
+    if (r.status === 2) { process.stderr.write(r.stderr); process.exit(2); } // apply refused or could not read: nothing was written
+  }
+  const after = audit();
+  if (typeof after === "string") { console.log(`UNVERIFIED: the second audit cannot be read: ${after}`); process.exit(1); }
+  const bad = EXTRA_IDS.map((x) => after.rows.find((r) => r.id === x) ?? { id: x, status: "missing", ev: "not in the audit" }).filter((r) => r.status !== "pass");
+  if (bad.length) { console.log(`\nPUBLIC BUT INCOMPLETE: ${bad.map((r) => `${r.id}: ${r.ev}`).join("; ")}\n${slug} stays public (never reverted). Fix by hand, then run this step again.`); process.exit(1); }
+  console.log(`\nall four extras read back as pass.`);
+  process.exit(0);
+}
+
 const taken = isNamed ? "" : targetTaken();
 if (step === "rename") {
   if (isNamed) { console.log(`already renamed: ${slug} is named ${name}; nothing written.\nNext: bun launch.ts ${slug} --name ${name} --step remotes --from <old-name>`); process.exit(0); }
@@ -173,4 +211,4 @@ console.log(`repo-create: launch state of ${slug} for the product name ${name} (
 console.log(isNamed ? "- rename: done (already named " + name + ")" : taken ? `- rename: blocked (${taken})` : `- rename: pending (${slug} -> ${target}); run --step rename --confirm ${slug}`);
 console.log(isNamed ? `- remotes: ready; run --step remotes --from <old-name> (prints commands, writes nothing)` : "- remotes: after rename");
 console.log(`- flip: ${d.private === false ? "done (public)" : `pending (private); after rename, run ${target} --step flip (runs the gates), then --confirm ${target}`}`);
-console.log(`- extras: after flip`);
+console.log(`- extras: after flip; then run ${target} --step extras --path <repo-path> (public-only settings)`);
