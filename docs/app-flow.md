@@ -151,7 +151,7 @@ sequenceDiagram
   end
 ```
 
-Unknown is never a candidate: an unreadable read shows as `FAIL:` or `unknown`. When a whole list of a kind cannot be read (branches, pull requests, caches, artifacts, environments, deploy keys, secrets, workflows), every delete of that kind is refused. A single branch's date or a single environment's deployment that cannot be read makes only that item `unknown`. An unreadable organization-secrets list blocks nothing and prints a `FAIL` line; org secrets are named in a note. An environment with a deployment in the last 6 months is `review`; a branch with no PR and no commit in 6 months is `review`. Deleting an environment also deletes its secrets and protection rules (the listing says so). Deploy-key candidates (D6) are shipped but unverified on live data: there were no deploy keys on 2026-11-30.
+Unknown is never a candidate: an unreadable read shows as `FAIL:` or `unknown`. When a whole list cannot be read, every delete of the kinds that depend on it is refused: branches, caches, artifacts, environments, deploy keys and secrets for their own kind; pull requests are a source for branch and cache; workflows are a source for env and secret. A single branch's date or a single environment's deployment that cannot be read makes only that item `unknown`. An unreadable organization-secrets list blocks nothing and prints a `FAIL` line; org secrets are named in a note. An environment with a deployment in the last 6 months is `review`; a branch with no PR and no commit in 6 months is `review`. Deleting an environment also deletes its secrets and protection rules (the listing says so). Deploy-key candidates (D6) are shipped but unverified on live data: there were no deploy keys on 2026-11-30.
 
 ## Archive (`archive.ts`)
 

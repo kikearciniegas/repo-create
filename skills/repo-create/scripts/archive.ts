@@ -4,8 +4,8 @@
 // archives one repo, one step at a time. Without --confirm a step is a listing (read-only). A step refuses (exit 2, nothing
 // written) while any EARLIER step's collection is non-empty or unreadable. The repo is retired, so items are deleted
 // regardless of use: the secret values live in 1Password.
-// Exit 0 = a listing was printed, or every written item read back as gone; 1 = something was written and at least one
-// item is FAILED or UNVERIFIED; 2 = nothing was written (usage, refusal, unreadable).
+// Exit 0 = a listing was printed, or every written item read back as gone; 1 = a write was attempted and failed or did
+// not read back gone (FAILED or UNVERIFIED); 2 = nothing was written (usage, refusal, unreadable).
 import { spawnSync } from "node:child_process";
 import { ghGet } from "./lib/gh.ts";
 import { delArgv, readback, secretKey } from "./lib/delete.ts";
