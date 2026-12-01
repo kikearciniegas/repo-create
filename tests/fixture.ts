@@ -3,7 +3,7 @@
 // Shared test fixture: a synthetic repository, a fake `gh` on PATH serving canned
 // JSON (recording every call), and harness(root) to run audit.ts against them.
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const AUDIT = join(import.meta.dir, "../skills/repo-create/scripts/audit.ts");
@@ -11,6 +11,8 @@ export const APPLY = join(import.meta.dir, "../skills/repo-create/scripts/apply.
 export const SECRETS = join(import.meta.dir, "../skills/repo-create/scripts/secrets.ts");
 export const CLEANUP = join(import.meta.dir, "../skills/repo-create/scripts/cleanup.ts");
 export const ARCHIVE = join(import.meta.dir, "../skills/repo-create/scripts/archive.ts");
+export const LAUNCH = join(import.meta.dir, "../skills/repo-create/scripts/launch.ts");
+export const TRANSFER = join(import.meta.dir, "../skills/repo-create/scripts/transfer.ts");
 
 // Hermetic: a leaked GIT_DIR (a hook, a worktree) would point every git call
 // below at the caller's repository.
@@ -52,11 +54,13 @@ jobs:
 };
 
 export const REPO = { id: 1, full_name: "o/r", default_branch: "main", name: "r", private: true, owner: { login: "o", type: "Organization" },
-  delete_branch_on_merge: true, allow_squash_merge: true, allow_merge_commit: false, allow_rebase_merge: false };
+  delete_branch_on_merge: true, allow_squash_merge: true, allow_merge_commit: false, allow_rebase_merge: false, forks_count: 0, permissions: { admin: true } };
 export const ORG = { plan: { name: "team", seats: 1, filled_seats: 1, private_repos: 999999 }, two_factor_requirement_enabled: true,
   members_can_create_public_repositories: false, members_can_create_private_repositories: true, default_repository_permission: "read" };
 export const GH_BASE: Record<string, unknown> = {
   repo: REPO,
+  byid: { ...REPO }, // repositories/<id>
+  dest: { __err: "gh: Not Found (HTTP 404)" }, // repos/<owner other than o>/<name>: nothing there until a test puts a repo there
   org: ORG,
   vuln: "",
   asf: { enabled: true, paused: false },
@@ -90,7 +94,10 @@ export const GH_BASE: Record<string, unknown> = {
 export const FAKE_GH = `#!/bin/sh
 echo "$*" >> "$GH_DIR/calls.log"
 if [ "$1" = repo ] && [ "$2" = list ]; then cat "$GH_DIR/repolist.json" 2>/dev/null || exit 1; exit 0; fi
-if [ "$1" = repo ] && [ "$2" = clone ]; then git clone -q --no-checkout "$GH_DIR/../\${3#o/}" "$4"; exit $?; fi
+if [ "$1" = repo ] && [ "$2" = clone ]; then
+  m=; [ "$6" = --mirror ] && m=--mirror # \`-- --mirror\`: a bare copy of every ref, refs/pull/* included (ASSUMPTION U6: GitHub does the same)
+  git clone -q \${m:---no-checkout} "$GH_DIR/../\${3#o/}" "$4"; exit $?
+fi
 w=; p=$2; GHD="$GH_DIR"
 if [ "$1" = api ] && [ "$2" = -X ] && [ $# -ge 4 ]; then
   w=$3; p=$4; shift 4
@@ -99,6 +106,8 @@ if [ "$1" = api ] && [ "$2" = -X ] && [ $# -ge 4 ]; then
 else
   [ "$1" = api ] && [ $# -eq 2 ] || exit 9
 fi
+# alias: lines "o/prod r" make repos/o/prod… answer as repos/o/r… (ASSUMPTION U3: the old or the new slug redirects to the repo)
+[ -f "$GH_DIR/alias" ] && while read -r a t; do case "$p" in repos/$a|repos/$a/*|repos/$a\?*) p="repos/o/$t\${p#repos/$a}" ;; esac; done < "$GH_DIR/alias"
 case "$p" in repos/o/*)
   n=\${p#repos/o/}; n=\${n%%/*}; n=\${n%%\\?*}
   if [ -n "$n" ] && [ "$n" != r ] && [ -d "$GH_DIR/$n" ]; then GHD="$GH_DIR/$n"; p="repos/o/r\${p#repos/o/$n}"; fi ;;
@@ -126,6 +135,8 @@ case "$p" in
   repos/o/r/actions/cache/usage) f=cacheusage ;;
   repos/o/r/actions/caches*) f=caches ;;
   repos/o/r/actions/artifacts*) f=artifacts ;;
+  repos/o/r/actions/runs*) f=runs ;;
+  repos/o/r/transfer) f=transfer ;;
   repos/o/r/contents/*) q=\${p#*/contents/}; f="contents_$(printf %s "\${q%%\\?*}" | tr -c 'A-Za-z0-9' _)" ;;
   orgs/o/actions/secrets*) f=orgactsecrets ;;
   orgs/o/dependabot/secrets*) f=orgdepsecrets ;;
@@ -141,14 +152,29 @@ case "$p" in
   repos/o/r/pulls*) f=pulls ;;
   repos/o/r/git/refs/heads/*) f=branches ;;
   gitignore/templates/Node) f=gitignore ;;
+  repositories/*) f=byid ;;
+  user/memberships/orgs/*) f=membership ;;
+  repos/o/*) exit 1 ;;
+  repos/*/*) q=\${p#repos/*/}; case "$q" in */*) exit 1 ;; esac; f=dest ;; # a repo of another owner (a transfer's destination)
   *) exit 1 ;;
 esac
 if [ -n "$w" ]; then
   if [ -f "$GHD/$f.wfail" ]; then cat "$GHD/$f.wfail" >&2; exit 1; fi
   id=\${p##*/}; if [ -f "$GHD/$f.wfail_$id" ]; then cat "$GHD/$f.wfail_$id" >&2; exit 1; fi
   [ -f "$GHD/$f.wbreak" ] && mv "$GH_DIR/../repo/.git" "$GH_DIR/../repo/.git.gone"
-  if [ -f "$GHD/$f.after.json" ]; then cp "$GHD/$f.after.json" "$GHD/$f.json"; rm -f "$GHD/$f.err" "$GHD/$f".page*.json; fi
+  if [ -f "$GHD/$f.after.json" ]; then
+    cp "$GHD/$f.after.json" "$GHD/$f.json"; rm -f "$GHD/$f.err" "$GHD/$f".page*.json
+    # the id and the slug are one repository: its \`repo__after\` moves \`byid__after\` with it
+    if [ "$f" = repo ] && [ -f "$GHD/byid.after.json" ]; then cp "$GHD/byid.after.json" "$GHD/byid.json"; fi
+  fi
   exit 0
+fi
+# \`<key>__seq\`: the nth GET of the key answers body n, the last repeats; the counter lives in the fixture dir
+if [ -f "$GHD/$f.seq.n" ]; then
+  n=$(cat "$GHD/$f.seq.n"); c=0; [ -f "$GHD/$f.seq.c" ] && c=$(cat "$GHD/$f.seq.c"); c=$((c+1)); echo $c > "$GHD/$f.seq.c"
+  [ $c -gt $n ] && c=$n
+  if [ -f "$GHD/$f.seq.$c.err" ]; then cat "$GHD/$f.seq.$c.err" >&2; exit 1; fi
+  cat "$GHD/$f.seq.$c.json"; exit 0
 fi
 if [ -f "$GHD/$f.err" ]; then cat "$GHD/$f.err" >&2; exit 1; fi
 [ -f "$GHD/$f.json" ] || exit 1
@@ -169,6 +195,11 @@ const emptied = (v: unknown): unknown => Array.isArray(v) ? [] : v && typeof v =
 export function writeGh(ghDir: string, bin: string, gh: Record<string, unknown | null>) {
   for (const [k, v] of Object.entries({ ...GH_BASE, ...gh })) {
     if (v == null) continue;
+    const sq = /^(.+)__seq$/.exec(k); // `<key>__seq: [body, …]`: the nth GET answers the nth body (a `{ __err }` body fails), the last repeats
+    if (sq) {
+      (v as any[]).forEach((b, i) => writeFileSync(join(ghDir, `${sq[1]}.seq.${i + 1}.${b?.__err ? "err" : "json"}`), b?.__err ?? JSON.stringify(b)));
+      writeFileSync(join(ghDir, `${sq[1]}.seq.n`), String((v as any[]).length)); continue;
+    }
     const pg = /^(.+)__page(\d+)$/.exec(k); // \`<key>__page2\`: what page 2 of <key> answers
     if (pg) { writeFileSync(join(ghDir, `${pg[1]}.page${pg[2]}.json`), JSON.stringify(v)); continue; }
     const wi = /^(.+)__wfail_(.+)$/.exec(k); // `<key>__wfail_<id>`: a write to the path ending in <id> exits 1 with this text
@@ -185,6 +216,21 @@ export function writeGh(ghDir: string, bin: string, gh: Record<string, unknown |
   }
   writeFileSync(join(bin, "gh"), FAKE_GH); chmodSync(join(bin, "gh"), 0o755);
   writeFileSync(join(ghDir, "calls.log"), ""); writeFileSync(join(ghDir, "writes.log"), "");
+}
+/** Install a fake `gitleaks` in `bin`: runs the optional `before` shell snippet, writes `report` (a string, or JSON-encoded) to the
+ *  `--report-path` file when given one, and exits `exit`. Omit `report` for a run that writes no file (what an error does). */
+export type GitleaksSpec = { exit: number; report?: unknown; before?: string };
+export function fakeGitleaks(bin: string, { exit, report, before = "" }: GitleaksSpec) {
+  const rp = join(bin, "gitleaks.report");
+  rmSync(rp, { force: true });
+  if (report !== undefined) writeFileSync(rp, typeof report === "string" ? report : JSON.stringify(report));
+  writeFileSync(join(bin, "gitleaks"), `#!/bin/sh
+${before}
+rp=; while [ $# -gt 0 ]; do case "$1" in --report-path) rp=$2; shift ;; --report-path=*) rp=\${1#*=} ;; esac; shift; done
+[ -n "$rp" ] && [ -f "${rp}" ] && cat "${rp}" > "$rp"
+exit ${exit}
+`);
+  chmodSync(join(bin, "gitleaks"), 0o755);
 }
 export type Result = { status: number; out: string; rows: Map<string, string>; calls: string; writes: string; path: string };
 /** hooksPath: [core.hooksPath value, path it resolves to under the fixture (HOME = the fixture dir), hook written there]. */
@@ -211,6 +257,8 @@ export const PUB_GH = {
 
 // What apply.ts, audit.ts and the fake gh run by name (found by running with this bin alone and reading what broke).
 export const ISOLATED_TOOLS = ["git", "cat", "cp", "rm", "mv"];
+export type SessionOpts = { source?: { name: string; files?: Record<string, string>; refs?: Record<string, Record<string, string>> }; roots?: string[];
+  backups?: string | true; localRepo?: Record<string, string | null> | true; gitleaks?: GitleaksSpec; alias?: Record<string, string> };
 /** Per-file harness: each test file passes its own temp root, so two files never delete each other's dir. */
 export function harness(root: string) {
   let n = 0;
@@ -306,6 +354,50 @@ export function harness(root: string) {
     const read = (f: string) => readFileSync(join(ghDir, f), "utf8");
     return { status: r.status ?? -1, out: r.stdout + r.stderr, rows: new Map(), calls: read("calls.log"), writes: read("writes.log"), path: bin };
   };
+  /** Several runs of `script` against ONE fake gh: they share the fixture dir (so writes.log, calls.log, the `__seq` counters and
+   *  TMPDIR carry over; a new session starts at 1). PATH is the fixture bin only (git, sh, cat, cp, rm, mv, tr + the fake gh, + the fake
+   *  gitleaks when `opts.gitleaks` is given), HOME is the fixture dir, so nothing of the host's is reachable. In `opts` and in the args,
+   *  `@DIR@` is the session dir and `@REPO@` the `localRepo`. Result.writes / .calls are the logs so far.
+   *  source: a real git repo at <dir>/<name> (what `gh repo clone o/<name>` copies); each `refs` entry is a ref (e.g. refs/pull/7/head)
+   *    pointing at its own commit holding those files, reachable from no branch.
+   *  roots: lines of the roots file ($REPO_CREATE_ROOTS_FILE). backups: $REPO_CREATE_BACKUPS_DIR (true = <dir>/backups, created).
+   *  localRepo: a work tree at <dir>/repo (the BASE files, plus these) for `--path`. alias: { "o/prod": "r" } (see FAKE_GH). */
+  function session(script: string, gh: Record<string, unknown | null> = {}, opts: SessionOpts = {}) {
+    const dir = join(root, `x${n++}`), ghDir = join(dir, "gh"), bin = join(dir, "bin"), tpl = join(dir, "tpl");
+    for (const d of [ghDir, bin, tpl]) mkdirSync(d, { recursive: true });
+    const sub = (t: string) => t.replaceAll("@DIR@", dir).replaceAll("@REPO@", join(dir, "repo"));
+    const genv = { ...env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+    const mk = (repo: string, files: Record<string, string | null>, refs: Record<string, Record<string, string>> = {}) => {
+      const g = (...a: string[]) => {
+        const r = spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=1+t@users.noreply.github.com", ...a], { env: genv, encoding: "utf8" });
+        if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+      };
+      const put = (fs: Record<string, string | null>) => { for (const [p, c] of Object.entries(fs)) if (c != null) { mkdirSync(dirname(join(repo, p)), { recursive: true }); writeFileSync(join(repo, p), c); } };
+      mkdirSync(repo, { recursive: true });
+      g("init", "-q", "-b", "main", `--template=${tpl}`); put(files); g("add", "-A"); g("commit", "-qm", "fixture");
+      for (const [ref, fs] of Object.entries(refs)) { g("checkout", "-q", "-b", "tmp-ref"); put(fs); g("add", "-A"); g("commit", "-qm", ref); g("update-ref", ref, "HEAD"); g("checkout", "-q", "main"); g("branch", "-q", "-D", "tmp-ref"); }
+    };
+    writeGh(ghDir, bin, gh);
+    for (const t of [...ISOLATED_TOOLS, "sh", "tr"]) symlinkSync(Bun.which(t)!, join(bin, t));
+    if (opts.gitleaks) fakeGitleaks(bin, opts.gitleaks);
+    if (opts.alias) writeFileSync(join(ghDir, "alias"), Object.entries(opts.alias).map(([a, t]) => `${a} ${t}\n`).join(""));
+    if (opts.source) mk(join(dir, opts.source.name), { "README.md": "x\n", ...opts.source.files }, opts.source.refs);
+    if (opts.localRepo) mk(join(dir, "repo"), { ...BASE, ...(opts.localRepo === true ? {} : opts.localRepo) });
+    const penv: Record<string, string> = {};
+    if (opts.roots) { penv.REPO_CREATE_ROOTS_FILE = join(dir, "roots"); writeFileSync(penv.REPO_CREATE_ROOTS_FILE, opts.roots.map(sub).join("\n")); }
+    if (opts.backups) { penv.REPO_CREATE_BACKUPS_DIR = opts.backups === true ? join(dir, "backups") : sub(opts.backups); mkdirSync(penv.REPO_CREATE_BACKUPS_DIR, { recursive: true }); }
+    return {
+      dir,
+      run(args: string[]): Result {
+        const r = spawnSync(process.execPath, [script, ...args.map(sub)], { cwd: dir,
+          env: { ...env, ...penv, PATH: bin, HOME: dir, GH_DIR: ghDir, TMPDIR: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }, encoding: "utf8" });
+        const read = (f: string) => readFileSync(join(ghDir, f), "utf8");
+        return { status: r.status ?? -1, out: r.stdout + r.stderr, rows: new Map(), calls: read("calls.log"), writes: read("writes.log"), path: bin };
+      },
+    };
+  }
+  const launchRun = (args: string[], gh: Record<string, unknown | null> = {}, opts: SessionOpts = {}) => session(LAUNCH, gh, opts).run(args);
+  const transferRun = (args: string[], gh: Record<string, unknown | null> = {}, opts: SessionOpts = {}) => session(TRANSFER, gh, opts).run(args);
   const secretsRun = scriptRun(SECRETS), cleanupRun = scriptRun(CLEANUP), archiveRun = scriptRun(ARCHIVE);
-  return { audit, apply, ownerAudit, fleet, secretsRun, cleanupRun, archiveRun };
+  return { audit, apply, ownerAudit, fleet, secretsRun, cleanupRun, archiveRun, session, launchRun, transferRun };
 }
