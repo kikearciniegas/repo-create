@@ -79,7 +79,7 @@ erDiagram
 | Private prefixes | `REPO_CREATE_PREFIXES_FILE`, else `~/.config/ci-flow/private-prefixes`; outside any repo | one prefix per line; a trailing `-` or `_` dropped; no file = nothing matches | file path |
 | Hook marker | `${TMPDIR:-$HOME/.cache}/repo-create-trigger/<session>/<crc>-<len>` | empty file; directory created with `umask 077` | session id reduced to `[A-Za-z0-9_-]` (empty = `nosession`) + `cksum` of the repository root |
 | Clone roots | `REPO_CREATE_ROOTS_FILE`, else `~/.config/repo-create/clone-roots`; read by `launch.ts` and `transfer.ts` | one directory per line, `~/` expanded, `#` comments; searched to depth 6; no file = no clone searched | file path |
-| Transfer snapshot | `$REPO_CREATE_BACKUPS_DIR`, else `~/.claude-backups/`; written by `transfer.ts --step transfer --confirm` only, mode 0600, never overwritten, refused inside a git work tree | JSON: the raw GET of `repos/<slug>` and of every path in `scripts/lib/audit-paths.ts`, plus the error text of any that failed | `<name>-transfer-<YYYYMMDD-HHMMSS>.json` |
+| Transfer snapshot | `$REPO_CREATE_BACKUPS_DIR`, else `~/.claude-backups/`; written by `transfer.ts --step transfer --confirm` only, mode 0600, never overwritten, refused inside a git work tree | JSON: the raw GET of `repos/<slug>` and of every path in `scripts/lib/audit-paths.ts`, plus the error text of any that failed; each list is its first 100 items, beyond 100 is not captured | `<name>-transfer-<YYYYMMDD-HHMMSS>.json` |
 
 ## Plan tables in code
 

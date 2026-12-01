@@ -188,7 +188,7 @@ sequenceDiagram
   end
 ```
 
-Refusal and failure paths: a `--confirm` that is not the slug, a slug that is not the repo's current name, a development-style `--name`, a product name already taken, a missing or failing gate, a scan that did not complete (no gitleaks, a timeout, a clone failure), a ref that moved since the scan: exit 2, nothing written. A PATCH that fails or does not read back is `FAILED` or `UNVERIFIED`, exit 1. After the flip, a public-only setting still not `pass` is `PUBLIC BUT INCOMPLETE`, exit 1; the repo stays public and the owner fixes it by hand. Not scanned: issues, releases, artifacts, the wiki, LFS objects. Unverified on real GitHub until the T14 rehearsal: that `clone --mirror` brings `refs/pull/*` (U6), the `visibility` field and a 422's text (U5), the old name's redirect (U3), the effect on forks (U9).
+Refusal and failure paths: a `--confirm` that is not the slug, a slug that is not the repo's current name, a development-style `--name`, a product name already taken, a missing or failing gate, a scan that did not complete (no gitleaks, a timeout, a clone failure), a ref that moved since the scan: exit 2, nothing written. A Ctrl-C (SIGINT) during the mirror clone can leave the private mirror in `$TMPDIR` (`repo-create-launch-*`); delete it by hand. A PATCH that fails or does not read back is `FAILED` or `UNVERIFIED`, exit 1. After the flip, a public-only setting still not `pass` is `PUBLIC BUT INCOMPLETE`, exit 1; the repo stays public and the owner fixes it by hand. Not scanned: issues, releases, artifacts, the wiki, LFS objects. Unverified on real GitHub until the T14 rehearsal: that `clone --mirror` brings `refs/pull/*` (U6), the `visibility` field and a 422's text (U5), the old name's redirect (U3), the effect on forks (U9).
 
 ## Transfer (`transfer.ts`)
 
@@ -215,7 +215,7 @@ sequenceDiagram
   T-->>O: verified 0, pending 3, failed or takeover 1
 ```
 
-Refusal, pending and failure paths: a `--confirm` that is not the slug, a failing pre-check, an unreadable one, a failed snapshot: exit 2, nothing written. A POST that fails: `FAILED`, exit 1, with no read-back (check by hand before retrying). A read-back that cannot be read: `UNVERIFIED`, exit 1. Pending (exit 3) is neither success nor failure. `verify` exits 1 when the id is unreadable, owned by a third party, or when the old slug now answers a different repository (`TAKEOVER`), or cannot be read; `remotes` then prints nothing and exits 2. Unverified on real GitHub until the T14 rehearsal: the 202 and its delay (U1, U2), what survives (U4), membership enough to transfer (U7), the takeover (U8).
+Refusal, pending and failure paths: a `--confirm` that is not the slug, a failing pre-check, an unreadable one, a failed snapshot: exit 2, nothing written. A POST that fails is read back by id too: in the org = success plus GitHub's error (exit 0); not yet and no `HTTP 4xx`, or unreadable = `UNVERIFIED`, exit 1 (run `verify`, do not POST again); not yet and an `HTTP 4xx` = `FAILED`, exit 1. A read-back that cannot be read: `UNVERIFIED`, exit 1. Pending (exit 3) is neither success nor failure. `verify` exits 1 when the id is unreadable, owned by a third party, or when the old slug now answers a different repository (`TAKEOVER`), or cannot be read; `remotes` then prints nothing and exits 2. Unverified on real GitHub until the T14 rehearsal: the 202 and its delay (U1, U2), what survives (U4), membership enough to transfer (U7), the takeover (U8).
 
 ## Existing repo (`/repo-create --audit <path>`)
 
@@ -303,10 +303,10 @@ flowchart TD
 | `archive.ts`: a write fails (DELETE; PUT for `actions`, PATCH for `archive`) | the items already written are read back, the failed one reads `FAILED`, the rest `not attempted`, exit 1 |
 | `archive.ts`: every write ran but the read-back (made after all writes) is not `gone` | that item reads `FAILED` or `UNVERIFIED`, nothing is `not attempted`, exit 1 |
 | `launch.ts`: a `--confirm` that is not the slug, a slug that is not the current name, a development-style or taken `--name`, a failing gate, an incomplete scan, a moved ref | `refused, nothing written: …`, exit 2 |
-| `launch.ts`: a PATCH fails or does not read back | `FAILED: <first stderr line>` or `UNVERIFIED: …`, exit 1 |
+| `launch.ts`: a PATCH fails or does not read back | the PATCH is read back by id: renamed = success plus the error; `FAILED: <first stderr line>` (not yet, `HTTP 4xx`) or `UNVERIFIED: …`, exit 1 |
 | `launch.ts --step extras`: a setting still not `pass` after the apply | `PUBLIC BUT INCOMPLETE: …`, exit 1; the repo stays public |
 | `transfer.ts`: a `--confirm` that is not the slug, a failing or unreadable pre-check, a failed snapshot | `refused, nothing written: …`, exit 2 |
-| `transfer.ts`: the POST fails; the read-back is unreadable | `FAILED: …` (no read-back) or `UNVERIFIED: …`, exit 1 |
+| `transfer.ts`: the POST fails; the read-back is unreadable | the POST is read back by id: `FAILED: …` (not yet, `HTTP 4xx`) or `UNVERIFIED: …`, exit 1 |
 | `transfer.ts`: the POST is accepted but the repo is not yet in the org | `accepted, not complete: id <n>`, exit 3; run `--step verify --id <n>` |
 | `transfer.ts --step verify`: the old slug answers a different repository | `TAKEOVER: …`, exit 1 |
 | `transfer.ts --step remotes`: the transfer is not verified | nothing printed, exit 2 |
