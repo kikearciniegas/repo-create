@@ -165,6 +165,13 @@ describe("cleanup.ts", () => {
     expect(d.writes).toBe("");
   });
 
+  test("CLI: an unreadable organization-secrets read is a FAIL line, and does not block repo candidates", () => {
+    const r = cleanupRun(["o/r"], { ...EMPTY, ...wfWith(""), secrets: { total_count: 1, secrets: [{ name: "OLD", created_at: ago(9), updated_at: ago(9) }] }, orgsecrets: { __err: "gh: Server Error (HTTP 500)" } });
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("organization secrets: FAIL: ");
+    expect(keysOf(r.out)).toContain("secret:repo/OLD");
+  });
+
   test("CLI: --delete-all with the wrong N refuses, nothing written", () => {
     const gh = { ...EMPTY, artifacts: { total_count: 2, artifacts: [art(1, "a", 31), art(2, "a", 40)] } };
     const r = cleanupRun(["o/r", "--delete-all", "artifact=2"], gh); // live count is 1

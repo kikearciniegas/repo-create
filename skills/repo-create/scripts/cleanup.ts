@@ -107,7 +107,8 @@ if (rest.length) {
 }
 const org = inv.section.items.filter((x) => x.scope.startsWith("org")).map((x) => x.name);
 if (org.length) console.log(`\n- organization secrets (never candidates): ${org.map(cell).join(", ")}`);
-const notes = [...fails, ...secretFails.map((n) => `secrets: ${n}`)];
+// an unreadable org-secrets list never blocks repo candidates, but it is reported, not dropped
+const notes = [...fails, ...secretFails.map((n) => `secrets: ${n}`), ...inv.section.notes.filter((n) => n.startsWith("organization secrets"))];
 const eu = envUse(input.wf);
 if ("unknown" in eu) notes.push(`environments: unknown (${eu.unknown}), none is a candidate`);
 for (const n of notes) console.log(`\n- FAIL/unknown: ${cell(n)}`);
