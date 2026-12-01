@@ -3,7 +3,7 @@
 // lib/clones.ts: finds local clones under configured roots and PRINTS `git remote set-url` commands. Real git in temp dirs;
 // the module must never write another checkout, so C6 compares HEAD, status and .git/config bytes before and after.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -124,5 +124,43 @@ describe("lib/clones.ts", () => {
     expect(f).toContain(gd(at6));
     expect(f).not.toContain(gd(at7));
     expect(f).not.toContain(gd(inNm));
+  });
+
+  test("C9 with several urls of one kind the printed command names the old url as an anchored pattern; running it in a copy changes only that url", () => {
+    const base = join(ROOT, "base9"); mkdirSync(base);
+    const d = mk({ origin: "https://example.com/other/thing" }, base);
+    git(d, "config", "--add", "remote.origin.url", "https://github.com/o/old");
+    git(d, "config", "--add", "remote.origin.url", "https://github.com/o/old.git");
+    const { lines } = remoteCommands([gd(d)], "o/old", "o/new");
+    expect(lines.length).toBe(2);
+    expect(lines.every((l) => /'\^[^']*\$'$/.test(l))).toBe(true);
+    const copy = join(base, "copy"); cpSync(d, copy, { recursive: true });
+    for (const l of lines) {
+      const r = spawnSync("sh", ["-c", l.replaceAll(gd(d), gd(copy))], { encoding: "utf8" });
+      expect(r.status).toBe(0);
+    }
+    expect(git(copy, "config", "--get-all", "remote.origin.url").trim().split("\n")).toEqual(["https://example.com/other/thing", "https://github.com/o/new", "https://github.com/o/new.git"]);
+    expect(git(d, "config", "--get-all", "remote.origin.url").trim().split("\n")[0]).toBe("https://example.com/other/thing");
+  });
+
+  test("C9 several pushurls: the same anchored form with --push", () => {
+    const base = join(ROOT, "base9p"); mkdirSync(base);
+    const d = mk({ origin: "https://github.com/o/old" }, base);
+    git(d, "config", "--add", "remote.origin.pushurl", "ssh://example.com/x");
+    git(d, "config", "--add", "remote.origin.pushurl", "git@github.com:o/old.git");
+    const { lines } = remoteCommands([gd(d)], "o/old", "o/new");
+    const push = lines.filter((l) => l.includes("--push"));
+    expect(push.length).toBe(1);
+    const copy = join(base, "copy"); cpSync(d, copy, { recursive: true });
+    expect(spawnSync("sh", ["-c", push[0].replaceAll(gd(d), gd(copy))], { encoding: "utf8" }).status).toBe(0);
+    expect(git(copy, "config", "--get-all", "remote.origin.pushurl").trim().split("\n")).toEqual(["ssh://example.com/x", "git@github.com:o/new.git"]);
+  });
+
+  test("C10 a checkout whose common git dir cannot be read is listed as unreadable, not dropped", () => {
+    const base = join(ROOT, "base10"); mkdirSync(join(base, "broken"), { recursive: true });
+    writeFileSync(join(base, "broken", ".git"), "gitdir: /nonexistent/nowhere\n");
+    const f = findClones([base]);
+    expect(f.gitDirs).toEqual([]);
+    expect(f.unreadable).toContain(join(base, "broken"));
   });
 });
