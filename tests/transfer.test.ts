@@ -48,28 +48,46 @@ describe("transfer.ts: pre-checks, listing, transfer", () => {
     expect(r.out).not.toMatch(/refuse/i);
   });
 
-  const refused = (name: string, gh: Record<string, unknown>, text: RegExp) => test(name, () => {
+  /** The stderr refusal line: the reason must be in IT, not only in the listing the pre-checks print. */
+  const refusal = (out: string) => out.split("\n").find((l) => l.startsWith("refused, nothing written:")) ?? "";
+  const refused = (name: string, gh: Record<string, unknown>, why: string) => test(name, () => {
     const r = run(GO, gh, { backups: true });
     expect(r.status).toBe(2);
-    expect(r.out).toMatch(text);
+    expect(refusal(r.out)).toContain(why);
     nothing(r);
   });
-  refused("3 not admin: refused, nothing written", { repo: { ...REPO, permissions: { admin: false } } }, /admin/i);
-  refused("4 not an active member (pending, then a 404): refused", { membership: { state: "pending" } }, /member/i);
+  refused("3 not admin: refused, nothing written", { repo: { ...REPO, permissions: { admin: false } } }, "permissions.admin is false");
+  refused("4 not an active member (pending): refused", { membership: { state: "pending" } }, "membership state is pending");
   test("4b membership 404 keeps GitHub's reason", () => {
     const r = run(GO, { membership: { __err: "gh: Not Found (HTTP 404)" } }, { backups: true });
     expect(r.status).toBe(2);
-    expect(r.out).toContain("HTTP 404");
+    expect(refusal(r.out)).toContain("HTTP 404");
     nothing(r);
   });
-  refused("5 org1/r exists: refused, GitHub's answer shown", { dest: { id: 99, full_name: "org1/r", private: true } }, /org1\/r.*99|99.*org1\/r/s);
-  refused("6 an open pull request: refused", { pulls: [{ number: 7 }] }, /pull request/i);
-  test("7 a queued run, then an in-progress run: refused each time", () => {
-    for (const seq of [[{ total_count: 1, workflow_runs: [{ id: 1 }] }, { total_count: 0, workflow_runs: [] }], [{ total_count: 0, workflow_runs: [] }, { total_count: 1, workflow_runs: [{ id: 2 }] }]]) {
-      const r = run(GO, { runs__seq: seq }, { backups: true });
+  refused("5 org1/r exists: refused, GitHub's answer shown", { dest: { id: 99, full_name: "org1/r", private: true } }, "GitHub answers for org1/r: id 99, org1/r");
+  refused("6 an open pull request: refused", { pulls: [{ number: 7 }] }, "an open pull request exists");
+  test("7 a queued run, then an in-progress run: refused each time, naming which", () => {
+    for (const [seq, why] of [[[{ total_count: 1, workflow_runs: [{ id: 1 }] }, { total_count: 0, workflow_runs: [] }], "a queued run exists"],
+      [[{ total_count: 0, workflow_runs: [] }, { total_count: 1, workflow_runs: [{ id: 2 }] }], "a in progress run exists"]] as const) {
+      const r = run(GO, { runs__seq: seq as any }, { backups: true });
       expect(r.status).toBe(2);
-      expect(r.out).toMatch(/run/i);
+      expect(refusal(r.out)).toContain(why);
       nothing(r);
+    }
+  });
+
+  test("7b a pre-check that cannot be read refuses with GitHub's own words: pulls 500, runs 500, permissions missing, destination 403", () => {
+    const cases: [string, Record<string, unknown>, string][] = [
+      ["pulls", { pulls: { __err: "gh: Internal Server Error (HTTP 500)" } }, "gh: Internal Server Error (HTTP 500)"],
+      ["runs", { runs: { __err: "gh: Bad Gateway (HTTP 502)" } }, "gh: Bad Gateway (HTTP 502)"],
+      ["permissions", { repo: { ...REPO, permissions: undefined } }, "cannot read permissions.admin"],
+      ["destination", { dest: { __err: "gh: Forbidden (HTTP 403)" } }, "gh: Forbidden (HTTP 403)"],
+    ];
+    for (const [label, gh, why] of cases) {
+      const r = run(GO, gh, { backups: true });
+      expect(r.status, label).toBe(2);
+      expect(refusal(r.out), label).toContain(why);
+      nothing(r, label);
     }
   });
 
