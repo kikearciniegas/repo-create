@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { harness } from "./fixture";
-import { ARTIFACT_DAYS, candidates, delArgv, parseKey, readback, refuse, type Input } from "../skills/repo-create/scripts/lib/delete.ts";
+import { ARTIFACT_DAYS, candidates, delArgv, parseKey, readback, refuse, secretKey, type Input } from "../skills/repo-create/scripts/lib/delete.ts";
 
 const ROOT = mkdtempSync(join(tmpdir(), "repo-create-cleanup-test-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -21,12 +21,12 @@ const SHA = "a".repeat(40), OTHER = "b".repeat(40);
 /** Everything cleanup reads, all empty: a test overrides what it exercises. */
 const EMPTY = {
   branches: [], pulls: [], caches: { total_count: 0, actions_caches: [] }, artifacts: { total_count: 0, artifacts: [] },
-  keys: [], envs: { total_count: 0, environments: [] }, envsecrets: { total_count: 0, secrets: [] },
+  keys: [], deployments: [], envs: { total_count: 0, environments: [] }, envsecrets: { total_count: 0, secrets: [] },
   secrets: { total_count: 0, secrets: [] }, depsecrets: { total_count: 0, secrets: [] }, orgsecrets: { total_count: 0, secrets: [] },
   contents__github_workflows: [], contents__github_dependabot_yml: NOT_FOUND, contents__github_dependabot_yaml: NOT_FOUND,
 };
 const br = (name: string, sha = SHA, prot = false) => ({ name, protected: prot, commit: { sha } });
-const pr = (number: number, ref: string, state: "open" | "closed", sha = SHA) => ({ number, state, head: { ref, sha } });
+const pr = (number: number, ref: string, state: "open" | "closed", sha = SHA) => ({ number, state, head: { ref, sha, repo: { full_name: "o/r" } } });
 const art = (id: number, name: string, days: number, extra: Record<string, unknown> = {}) => ({ id, name, size_in_bytes: 10, expired: false, created_at: ago(days), ...extra });
 const cache = (id: number, ref: string) => ({ id, ref, key: `k${id}`, size_in_bytes: 5, last_accessed_at: ago(1) });
 const keysOf = (out: string) => out.split("Listed, never candidates")[0].split("\n").filter((l) => l.startsWith("| ")).map((l) => l.split(" | ")[0].slice(2));
@@ -73,8 +73,8 @@ describe("cleanup.ts", () => {
   test("CLI: an artifact is a candidate when old, unexpired and not the newest of its name", () => {
     const r = cleanupRun(["o/r"], { ...EMPTY, artifacts: { total_count: 6, artifacts: [
       art(1, "a", 31), art(2, "a", 40), art(3, "b", 31), art(4, "c", 40, { expired: true }), art(5, "c", 50), art(6, "d", 5)] } });
-    // a: 2 is older than newest 1; b: only one (newest); c: 4 is expired and newest, 5 is older; d: too young
-    expect(keysOf(r.out).filter((k) => k.startsWith("artifact:"))).toEqual(["artifact:2", "artifact:5"]);
+    // a: 2 is older than newest 1; b: only one (newest); c: 4 is expired so 5 is the last usable one, kept; d: too young
+    expect(keysOf(r.out).filter((k) => k.startsWith("artifact:"))).toEqual(["artifact:2"]);
   });
 
   test("CLI: paging reads every page; --delete-all needs the all-pages count", () => {
@@ -111,6 +111,62 @@ describe("cleanup.ts", () => {
     expect(keysOf(cleanupRun(["o/r"], { ...base, ...wfWith("    environment: ${{ matrix.e }}\n") }).out)).not.toContain("env:Preview");
     // and an environment a workflow names is used, whatever its case
     expect(keysOf(cleanupRun(["o/r"], { ...base, ...wfWith("    environment: preview\n") }).out)).not.toContain("env:Preview");
+  });
+
+  test("CLI: D5 deploy guard: an unnamed environment with a recent deployment is review, an old one a candidate, an unreadable read unknown", () => {
+    const base = { ...EMPTY, envs: { total_count: 1, environments: [{ name: "a/b" }] }, ...wfWith("") };
+    const dep = (days: number) => [{ id: 1, created_at: ago(days) }];
+    const rows = (out: string) => out.split("Listed, never candidates")[1] ?? "";
+    // (a) 1 month old: review, never a candidate, delete refused
+    const a = cleanupRun(["o/r"], { ...base, deployments: dep(30) });
+    expect(keysOf(a.out)).not.toContain("env:a/b");
+    expect(rows(a.out)).toMatch(/env:a\/b \| review/);
+    const ad = cleanupRun(["o/r", "--delete", "env:a/b"], { ...base, deployments: dep(30) });
+    expect(ad.status).toBe(2);
+    expect(ad.writes).toBe("");
+    // (b) 8 months old, and none at all: candidate
+    expect(keysOf(cleanupRun(["o/r"], { ...base, deployments: dep(240) }).out)).toContain("env:a/b");
+    expect(keysOf(cleanupRun(["o/r"], { ...base, deployments: [] }).out)).toContain("env:a/b");
+    // (c) unreadable, or an unparseable date: unknown, refused
+    for (const deployments of [{ __err: "gh: Server Error (HTTP 500)" }, [{ id: 1, created_at: "soon" }]]) {
+      const c = cleanupRun(["o/r"], { ...base, deployments });
+      expect(keysOf(c.out)).not.toContain("env:a/b");
+      expect(rows(c.out)).toMatch(/env:a\/b \| unknown/);
+      const cd = cleanupRun(["o/r", "--delete", "env:a/b"], { ...base, deployments });
+      expect(cd.status).toBe(2);
+      expect(cd.writes).toBe("");
+    }
+    // the deployments read names the environment whole-URL-encoded, newest first
+    expect(a.calls).toContain("api repos/o/r/deployments?environment=a%2Fb&per_page=1");
+  });
+
+  test("CLI: a branch that is the base of an open PR is not a candidate (deleting it would close the stacked PR)", () => {
+    const gh = { ...EMPTY, branches: [br("a")], pulls: [pr(1, "a", "closed"), { number: 2, state: "open", head: { ref: "b", sha: OTHER }, base: { ref: "a" } }] };
+    const r = cleanupRun(["o/r"], gh);
+    expect(keysOf(r.out)).not.toContain("branch:a");
+    const d = cleanupRun(["o/r", "--delete", "branch:a"], gh);
+    expect(d.status).toBe(2);
+    expect(d.writes).toBe("");
+    // control: without the dependent PR it IS a candidate
+    expect(keysOf(cleanupRun(["o/r"], { ...gh, pulls: [pr(1, "a", "closed")] }).out)).toContain("branch:a");
+  });
+
+  test("CLI: a closed PR whose head repo is unknown (deleted fork) is no evidence: not a candidate", () => {
+    const gh = { ...EMPTY, branches: [br("a")], pulls: [{ number: 1, state: "closed", head: { ref: "a", sha: SHA, repo: null } }] };
+    expect(keysOf(cleanupRun(["o/r"], gh).out)).not.toContain("branch:a");
+  });
+
+  test("CLI: the newest artifact of a name is judged among unexpired ones: an expired newest leaves the last usable one kept", () => {
+    const gh = { ...EMPTY, artifacts: { total_count: 2, artifacts: [art(1, "a", 40), art(2, "a", 35, { expired: true })] } };
+    expect(keysOf(cleanupRun(["o/r"], gh).out)).not.toContain("artifact:1");
+  });
+
+  test("CLI: a key whose DELETE argv cannot be built refuses the whole run before the first write", () => {
+    const gh = { ...EMPTY, pulls: [pr(5, "x", "closed")], caches: { total_count: 1, actions_caches: [cache(11, "refs/pull/5/merge")] },
+      envs: { total_count: 1, environments: [{ name: "." }] }, ...wfWith("") };
+    const r = cleanupRun(["o/r", "--delete-all", "cache=1", "--delete-all", "env=1"], gh);
+    expect(r.status).toBe(2);
+    expect(r.writes).toBe(""); // the cache (written first) must not have gone
   });
 
   test("CLI: an unreadable list is a FAIL line, never a candidate", () => {
@@ -303,6 +359,11 @@ describe("cleanup.ts deletes", () => {
 describe("lib/delete.ts", () => {
   const now = new Date();
   const base: Input = { slug: "o/r", defaultBranch: "main", now, branches: [], pulls: [], caches: [], artifacts: [], envs: [], keys: [], secrets: [], wf: [] };
+
+  test("secretKey: an environment name keeps every character: \"x\\r\" is not environment x", () => {
+    expect(secretKey({ scope: "environment x", name: "S" } as any)).toBe("secret:env:x/S");
+    expect(secretKey({ scope: "environment x\r", name: "S" } as any)).not.toBe("secret:env:x/S");
+  });
 
   test("parseKey: one parser for every kind, and only the printed shapes", () => {
     expect(parseKey("branch:feat/x")).toEqual({ kind: "branch", id: "feat/x" });

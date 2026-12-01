@@ -38,7 +38,7 @@ describe("--all (fleet)", () => {
     for (const l of lines) expect(l).toMatch(/^(api [^ ]+|repo list .*|repo clone o\/[\w.-]+ .*)$/);
   });
   test("CLI: --json, --strict and --ref are usage errors with --all, before any gh call", () => {
-    for (const extra of [["--json"], ["--strict"], ["--ref", "main"]]) {
+    for (const extra of [["--json"], ["--strict"], ["--ref", "main"], ["--repo", "o/x"]]) {
       const r = fleet(pair(), {}, extra);
       expect(r.status).toBe(2);
       expect(r.out).toContain("usage:");

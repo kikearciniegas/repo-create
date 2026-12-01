@@ -7,7 +7,8 @@ import type { Files } from "./inventory.ts";
 import type { Item } from "./secrets.ts";
 
 export const ARTIFACT_DAYS = 30; // a choice (owner, 2026-11-30)
-export const KINDS = ["branch", "cache", "artifact", "env", "secret", "key"] as const;
+// In delete order: secrets before environments, because deleting an environment deletes its secrets (a later secret DELETE would fail).
+export const KINDS = ["branch", "cache", "artifact", "secret", "env", "key"] as const;
 export type Kind = (typeof KINDS)[number];
 export type Cand = { key: string; kind: Kind; ev: string; reason: string };
 /** A fetched list, or the reason it could not be read: an unreadable source yields no candidate of its kind. */
@@ -18,6 +19,8 @@ export type Input = {
   secrets: Src<Item>; wf: Files;
   /** last-commit date of a PR-less branch (see `noPr`); absent or unreadable = unknown */
   dates?: Record<string, string | undefined>;
+  /** newest deployment date per environment of `unusedEnvs`: null = none; absent or unreadable = unknown */
+  deploys?: Record<string, string | null | undefined>;
 };
 /** A listed item that is NOT a candidate and can never be deleted: `review` (a human decides) or `unknown` (could not be judged). */
 export type Row = { key: string; kind: Kind; state: "review" | "unknown"; ev: string };
@@ -54,10 +57,15 @@ export function envUse(wf: Files): { names: Set<string> } | { unknown: string } 
   return { names };
 }
 
+const ENV_PREFIX = "environment "; // how secrets.ts words an environment scope
 /** The D1 key of a secret in a deletable scope (repo, Dependabot, environment); null for org and anything else. */
+function secretId(s: Item): string | null {
+  const sc = s.scope === "repo" || s.scope === "dependabot" ? s.scope : /^environment .+/.test(s.scope) ? `env:${s.scope.slice(ENV_PREFIX.length)}` : null;
+  return sc && `${sc}/${s.name}`;
+}
 export function secretKey(s: Item): string | null {
-  const sc = s.scope === "repo" || s.scope === "dependabot" ? s.scope : /^environment .+/.test(s.scope) ? `env:${s.scope.slice(12)}` : null;
-  return sc && `secret:${sc}/${s.name}`;
+  const id = secretId(s);
+  return id && `secret:${id}`;
 }
 const days = (iso: string, now: Date) => (now.getTime() - new Date(iso).getTime()) / 86400e3;
 const ok = <T>(s: Src<T>): s is T[] => Array.isArray(s);
@@ -69,6 +77,20 @@ export function noPr(i: Input): string[] {
   return i.branches.filter((b) => b?.name && b.name !== i.defaultBranch && b.protected === false && !i.pulls.some((p: any) => p?.head?.ref === b.name)).map((b) => String(b.name));
 }
 
+/** Environments no workflow names (D5): the ones whose newest deployment decides. */
+export function unusedEnvs(i: Input): string[] {
+  const use = envUse(i.wf);
+  if (!ok(i.envs) || !("names" in use)) return [];
+  return i.envs.flatMap((e) => (typeof e?.name === "string" && !use.names.has(e.name.toLowerCase()) ? [e.name] : []));
+}
+/** Deploy guard: `old` = no deployment or none in STALE_MONTHS; `recent` = one inside it; `unknown` = unreadable or unparseable. */
+function deployState(i: Input, name: string): "old" | "recent" | "unknown" {
+  const d = i.deploys?.[name];
+  if (d === null) return "old";
+  if (typeof d !== "string" || Number.isNaN(new Date(d).getTime())) return "unknown";
+  return stale(d, i.now) ? "old" : "recent";
+}
+
 /** Items listed beside the candidates and never deletable: stale PR-less branches (`review`), and what could not be judged (`unknown`). */
 export function others(i: Input): Row[] {
   const out: Row[] = [];
@@ -76,6 +98,11 @@ export function others(i: Input): Row[] {
     const d = i.dates?.[n];
     if (!d || Number.isNaN(new Date(d).getTime())) out.push({ key: `branch:${n}`, kind: "branch", state: "unknown", ev: "no PR; last commit date unreadable" });
     else if (stale(d, i.now)) out.push({ key: `branch:${n}`, kind: "branch", state: "review", ev: `no PR, last commit ${ymd(d)} (>= ${STALE_MONTHS} months)` });
+  }
+  for (const n of unusedEnvs(i)) {
+    const s = deployState(i, n), d = i.deploys?.[n];
+    if (s === "recent") out.push({ key: `env:${n}`, kind: "env", state: "review", ev: `deployed ${ymd(String(d))} (< ${STALE_MONTHS} months)` });
+    else if (s === "unknown") out.push({ key: `env:${n}`, kind: "env", state: "unknown", ev: "latest deployment unreadable or undated" });
   }
   if (ok(i.keys)) for (const k of i.keys) if (Number.isInteger(k?.id) && !("last_used" in k)) out.push({ key: `key:${k.id}`, kind: "key", state: "unknown", ev: `${k.title ?? ""}, no last_used field` });
   if (ok(i.secrets)) for (const s of i.secrets) {
@@ -90,13 +117,14 @@ export function candidates(i: Input): Cand[] {
   const out: Cand[] = [];
   const add = (kind: Kind, id: string | number, ev: string, reason: string) => out.push({ key: `${kind}:${id}`, kind, ev, reason });
   const pulls = ok(i.pulls) ? i.pulls : null;
-  const own = (p: any) => !p.head?.repo || p.head.repo.full_name === i.slug; // a fork's PR is no evidence about this repo's branch
+  const own = (p: any) => p.head?.repo?.full_name === i.slug; // a fork's PR (or one whose head repo is gone) is no evidence about this repo's branch
 
   if (ok(i.branches) && pulls) for (const b of i.branches) {
     const name = String(b?.name ?? ""), sha = b?.commit?.sha;
     if (!name || !sha || name === i.defaultBranch || b.protected !== false) continue;
     const mine = pulls.filter((p) => p?.head?.ref === name);
     if (mine.some((p) => p.state === "open")) continue;
+    if (pulls.some((p) => p?.state === "open" && p.base?.ref === name)) continue; // deleting a base closes the stacked PR
     const done = mine.find((p) => p.state === "closed" && own(p) && p.head?.sha === sha);
     if (done) add("branch", name, `PR #${done.number} closed, same head ${String(sha).slice(0, 7)}`, "closed PR, no new commits");
   }
@@ -108,7 +136,7 @@ export function candidates(i: Input): Cand[] {
   }
   if (ok(i.artifacts)) {
     const newest = new Map<string, number>();
-    for (const a of i.artifacts) newest.set(a.name, Math.max(newest.get(a.name) ?? -Infinity, new Date(a.created_at).getTime() || 0));
+    for (const a of i.artifacts) if (a?.expired === false) newest.set(a.name, Math.max(newest.get(a.name) ?? -Infinity, new Date(a.created_at).getTime() || 0));
     for (const a of i.artifacts) {
       const t = new Date(a?.created_at).getTime();
       if (a?.expired !== false || Number.isNaN(t) || !Number.isInteger(a.id) || days(a.created_at, i.now) < ARTIFACT_DAYS) continue;
@@ -118,7 +146,7 @@ export function candidates(i: Input): Cand[] {
   }
   const use = envUse(i.wf);
   if (ok(i.envs) && "names" in use) for (const e of i.envs) {
-    if (typeof e?.name === "string" && !use.names.has(e.name.toLowerCase())) add("env", e.name, "no `environment:` names it", "not used by the default branch's workflows");
+    if (typeof e?.name === "string" && !use.names.has(e.name.toLowerCase()) && deployState(i, e.name) === "old") add("env", e.name, `no \`environment:\` names it, no deployment in ${STALE_MONTHS} months`, "not used by the default branch's workflows");
   }
   if (ok(i.keys)) for (const k of i.keys) {
     if (!Number.isInteger(k?.id) || !("last_used" in k)) continue; // a missing field is unknown
@@ -127,8 +155,8 @@ export function candidates(i: Input): Cand[] {
   }
   if (ok(i.secrets)) for (const s of i.secrets) {
     if (s.used !== "unused") continue; // unknown (...) and org scopes are never candidates
-    const key = secretKey(s);
-    if (key) add("secret", key.slice(7), `updated ${s.updated ? ymd(s.updated) : "?"}`, "not referenced by the default branch's workflows");
+    const id = secretId(s);
+    if (id) add("secret", id, `updated ${s.updated ? ymd(s.updated) : "?"}`, "not referenced by the default branch's workflows");
   }
   return out;
 }

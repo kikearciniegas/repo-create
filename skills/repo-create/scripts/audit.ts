@@ -41,7 +41,7 @@ for (let i = 0; i < argv.length; i++) {
   else usage(2);
 }
 if (all ? !!repoPath : !repoPath && !ownerArg) usage(2);
-if (all && (json || strict || refGiven)) usage(2); // the fleet report has no JSON, no --strict gate and no ref: never silently ignore them
+if (all && (json || strict || refGiven || slugArg)) usage(2); // the fleet report has no JSON, no --strict gate, no ref and no single repo: never silently ignore them
 
 const git = (...a: string[]) => run("git", ["-C", repoPath, ...a]);
 
