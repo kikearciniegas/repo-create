@@ -6,10 +6,11 @@
 // regardless of use: the secret values live in 1Password.
 // Exit 0 = a listing was printed, or every written item read back as gone; 1 = a write was attempted and failed or did
 // not read back gone (FAILED or UNVERIFIED); 2 = nothing was written (usage, refusal, unreadable).
-import { spawnSync } from "node:child_process";
 import { ghGet } from "./lib/gh.ts";
-import { delArgv, readback, secretKey } from "./lib/delete.ts";
+import { delArgv, secretKey } from "./lib/delete.ts";
 import { inventory, list, msgOf } from "./lib/inventory.ts";
+import { cell } from "./lib/proposal.ts";
+import { writeGroup } from "./lib/write.ts";
 
 const STEPS = ["keys", "secrets", "envs", "hooks", "actions", "archive"] as const;
 type Step = (typeof STEPS)[number];
@@ -71,7 +72,6 @@ const argvOf = (k: string): string[] =>
   : k.startsWith("hook:") ? ["api", "-X", "DELETE", `repos/${slug}/hooks/${k.slice(5)}`]
   : delArgv(slug, k);
 
-const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 const upTo = STEPS.slice(0, STEPS.indexOf(step as Step) + 1);
 const state = upTo.map((s) => [s, read[s]()] as const);
 const mine = state[state.length - 1][1];
@@ -89,22 +89,10 @@ if (confirm === undefined) {
 if (blockers.length) { console.error(`refused, nothing written: ${blockers.join("; ")}`); process.exit(2); }
 
 // every argv is built before the first write: a malformed key throws here, with nothing written
-let argvs: string[][] = [];
-try { argvs = mine.map(argvOf); } catch (e) { console.error(`refused, nothing written: ${(e as Error).message}`); process.exit(2); }
+const argvs = new Map<string, string[]>();
+try { for (const k of mine) argvs.set(k, argvOf(k)); } catch (e) { console.error(`refused, nothing written: ${(e as Error).message}`); process.exit(2); }
 // From here on something may be written: every outcome exits 0 or 1, never 2.
 console.log(`repo-create: archive step ${step} for ${slug}\n\n| item | result |\n|---|---|`);
-const written: string[] = [];
-let failed = "", i = 0;
-for (; i < mine.length; i++) {
-  const r = spawnSync("gh", argvs[i],{ encoding: "utf8" });
-  if (r.status !== 0) { failed = `| ${cell(mine[i])} | FAILED: ${cell((r.stderr || String(r.error ?? "failed")).trim().split("\n")[0])} |`; i++; break; }
-  written.push(mine[i]);
-}
-let bad = false;
-if (written.length) {
-  const after = read[step as Step]();
-  for (const { key, verdict } of readback(written, Array.isArray(after) ? new Set(after) : after)) { console.log(`| ${cell(key)} | ${cell(verdict)} |`); bad ||= verdict !== "gone"; }
-}
-if (failed) { console.log(failed); bad = true; }
-for (const k of mine.slice(i)) console.log(`| ${cell(k)} | not attempted |`);
+const { bad, rest } = writeGroup(mine, (k) => argvs.get(k)!, () => { const after = read[step as Step](); return Array.isArray(after) ? new Set(after) : after; });
+for (const k of rest) console.log(`| ${cell(k)} | not attempted |`);
 process.exit(bad ? 1 : 0);

@@ -7,7 +7,8 @@ import type { Files } from "./inventory.ts";
 import type { Item } from "./secrets.ts";
 
 export const ARTIFACT_DAYS = 30; // a choice (owner, 2026-11-30)
-export const KINDS = ["branch", "cache", "artifact", "env", "secret", "key"] as const;
+// In delete order: secrets before environments, because deleting an environment deletes its secrets (a later secret DELETE would fail).
+export const KINDS = ["branch", "cache", "artifact", "secret", "env", "key"] as const;
 export type Kind = (typeof KINDS)[number];
 export type Cand = { key: string; kind: Kind; ev: string; reason: string };
 /** A fetched list, or the reason it could not be read: an unreadable source yields no candidate of its kind. */
@@ -57,9 +58,14 @@ export function envUse(wf: Files): { names: Set<string> } | { unknown: string } 
 }
 
 /** The D1 key of a secret in a deletable scope (repo, Dependabot, environment); null for org and anything else. */
+function secretId(s: Item): string | null {
+  const env = /^environment (.+)/.exec(s.scope);
+  const sc = s.scope === "repo" || s.scope === "dependabot" ? s.scope : env ? `env:${env[1]}` : null;
+  return sc && `${sc}/${s.name}`;
+}
 export function secretKey(s: Item): string | null {
-  const sc = s.scope === "repo" || s.scope === "dependabot" ? s.scope : /^environment .+/.test(s.scope) ? `env:${s.scope.slice(12)}` : null;
-  return sc && `secret:${sc}/${s.name}`;
+  const id = secretId(s);
+  return id && `secret:${id}`;
 }
 const days = (iso: string, now: Date) => (now.getTime() - new Date(iso).getTime()) / 86400e3;
 const ok = <T>(s: Src<T>): s is T[] => Array.isArray(s);
@@ -149,8 +155,8 @@ export function candidates(i: Input): Cand[] {
   }
   if (ok(i.secrets)) for (const s of i.secrets) {
     if (s.used !== "unused") continue; // unknown (...) and org scopes are never candidates
-    const key = secretKey(s);
-    if (key) add("secret", key.slice(7), `updated ${s.updated ? ymd(s.updated) : "?"}`, "not referenced by the default branch's workflows");
+    const id = secretId(s);
+    if (id) add("secret", id,`updated ${s.updated ? ymd(s.updated) : "?"}`, "not referenced by the default branch's workflows");
   }
   return out;
 }
