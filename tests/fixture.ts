@@ -144,6 +144,7 @@ case "$p" in
 esac
 if [ -n "$w" ]; then
   if [ -f "$GHD/$f.wfail" ]; then cat "$GHD/$f.wfail" >&2; exit 1; fi
+  id=\${p##*/}; if [ -f "$GHD/$f.wfail_$id" ]; then cat "$GHD/$f.wfail_$id" >&2; exit 1; fi
   [ -f "$GHD/$f.wbreak" ] && mv "$GH_DIR/../repo/.git" "$GH_DIR/../repo/.git.gone"
   if [ -f "$GHD/$f.after.json" ]; then cp "$GHD/$f.after.json" "$GHD/$f.json"; rm -f "$GHD/$f.err" "$GHD/$f".page*.json; fi
   exit 0
@@ -169,6 +170,8 @@ export function writeGh(ghDir: string, bin: string, gh: Record<string, unknown |
     if (v == null) continue;
     const pg = /^(.+)__page(\d+)$/.exec(k); // \`<key>__page2\`: what page 2 of <key> answers
     if (pg) { writeFileSync(join(ghDir, `${pg[1]}.page${pg[2]}.json`), JSON.stringify(v)); continue; }
+    const wi = /^(.+)__wfail_(.+)$/.exec(k); // `<key>__wfail_<id>`: a write to the path ending in <id> exits 1 with this text
+    if (wi) { writeFileSync(join(ghDir, `${wi[1]}.wfail_${wi[2]}`), String(v)); continue; }
     const af = /^(.+)__after$/.exec(k); // `<key>__after`: the answer once written, for an endpoint whose answer is a bare array
     if (af) { writeFileSync(join(ghDir, `${af[1]}.after.json`), JSON.stringify(v)); continue; }
     if (!(v as any).__err) writeFileSync(join(ghDir, `${k}.empty.json`), JSON.stringify(emptied(v)));

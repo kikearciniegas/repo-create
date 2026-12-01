@@ -200,7 +200,7 @@ describe("cleanup.ts deletes", () => {
     const r = cleanupRun(["o/r", ...KEYS.flatMap((k) => ["--delete", k])], ONE_EACH);
     expect(wlines(r.writes)).toEqual([
       "WRITE DELETE repos/o/r/git/refs/heads/feat/a%20b", "WRITE DELETE repos/o/r/actions/caches/11", "WRITE DELETE repos/o/r/actions/artifacts/2",
-      "WRITE DELETE repos/o/r/environments/Preview", "WRITE DELETE repos/o/r/actions/secrets/OLD", "WRITE DELETE repos/o/r/keys/5"]);
+      "WRITE DELETE repos/o/r/actions/secrets/OLD", "WRITE DELETE repos/o/r/environments/Preview", "WRITE DELETE repos/o/r/keys/5"]);
     for (const k of KEYS) expect(r.out).toContain(`| ${k} | gone |`);
     expect(r.status).toBe(0);
     expect(r.out).not.toContain("SENTINEL");
@@ -251,6 +251,39 @@ describe("cleanup.ts deletes", () => {
     expect(wlines(both.writes)).toEqual(["WRITE DELETE repos/o/r/actions/artifacts/2"]);
   });
 
+  test("CLI: within one kind, the first failure stops the rest: earlier gone, failing FAILED, later not attempted and not written", () => {
+    const four = [art(1, "a", 31), art(2, "a", 40), art(3, "a", 50), art(4, "a", 60)]; // candidates 2, 3, 4
+    const gh = { ...EMPTY, artifacts: { total_count: 4, artifacts: four, __after: { total_count: 3, artifacts: [four[0], four[2], four[3]] } }, artifacts__wfail_3: "gh: boom (HTTP 500)" };
+    const r = cleanupRun(["o/r", "--delete-all", "artifact=3"], gh);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("| artifact:2 | gone |");
+    expect(r.out).toContain("| artifact:3 | FAILED: gh: boom (HTTP 500) |");
+    expect(r.out).toContain("| artifact:4 | not attempted |");
+    expect(wlines(r.writes)).toEqual(["WRITE DELETE repos/o/r/actions/artifacts/2", "WRITE DELETE repos/o/r/actions/artifacts/3"]);
+  });
+
+  test("CLI: when the run stops, every key never attempted gets a `not attempted` row", () => {
+    const gh = { ...ONE_EACH, artifacts: { ...ONE_EACH.artifacts, __wfail: "gh: boom" } };
+    const r = cleanupRun(["o/r", ...KEYS.flatMap((k) => ["--delete", k])], gh);
+    expect(r.status).toBe(1);
+    for (const k of ["secret:repo/OLD", "env:Preview", "key:5"]) expect(r.out).toContain(`| ${k} | not attempted |`);
+    expect(r.out).not.toContain("| artifact:2 | not attempted |"); // it was attempted (and FAILED)
+  });
+
+  test("CLI: secrets are deleted before environments (an environment takes its secrets with it)", () => {
+    const r = cleanupRun(["o/r", "--delete-all", "env=1", "--delete-all", "secret=1"], ONE_EACH);
+    expect(r.status).toBe(0);
+    expect(wlines(r.writes)).toEqual(["WRITE DELETE repos/o/r/actions/secrets/OLD", "WRITE DELETE repos/o/r/environments/Preview"]);
+  });
+
+  test("CLI: read-back of page 2 is real: a no-op DELETE of a page-2 item is FAILED", () => {
+    const all = Array.from({ length: 150 }, (_, i) => art(i + 1, "a", 31 + i));
+    const gh = { ...EMPTY, artifacts: { total_count: 150, artifacts: all.slice(0, 100) }, artifacts__page2: { total_count: 150, artifacts: all.slice(100) } };
+    const r = cleanupRun(["o/r", "--delete", "artifact:150"], gh);
+    expect(r.out).toContain("| artifact:150 | FAILED: still present |");
+    expect(r.status).toBe(1);
+  });
+
   test("CLI: read-back pages the whole collection: an item deleted from page 2 reads back gone", () => {
     const all = Array.from({ length: 150 }, (_, i) => art(i + 1, "a", 31 + i)); // id 1 newest; 149 candidates, ids 101..150 on page 2
     const gh = { ...EMPTY, artifacts: { total_count: 150, artifacts: all.slice(0, 100), __after: { total_count: 149, artifacts: all.slice(0, 100) } }, artifacts__page2: { total_count: 150, artifacts: all.slice(100) } };
@@ -284,6 +317,12 @@ describe("lib/delete.ts", () => {
     expect(delArgv("o/r", "secret:repo/A")[3]).toBe("repos/o/r/actions/secrets/A");
     expect(delArgv("o/r", "secret:dependabot/A")[3]).toBe("repos/o/r/dependabot/secrets/A");
     expect(delArgv("o/r", "secret:env:Preview/A")[3]).toBe("repos/o/r/environments/Preview/secrets/A");
+    // an environment name is one segment: `/` is %2F, so it can never address a sub-resource
+    expect(delArgv("o/r", "env:a/secrets/B")[3]).toBe("repos/o/r/environments/a%2Fsecrets%2FB");
+    expect(delArgv("o/r", "env:a/b")[3]).toBe("repos/o/r/environments/a%2Fb");
+    expect(delArgv("o/r", "secret:env:a/b/S")[3]).toBe("repos/o/r/environments/a%2Fb/secrets/S");
+    expect(() => delArgv("o/r", "env:..")).toThrow();
+    expect(() => delArgv("o/r", "env:.")).toThrow();
     expect(() => delArgv("o/r", "branch:a/../b")).toThrow();
     expect(() => delArgv("o/r", "nonsense")).toThrow();
   });

@@ -80,8 +80,8 @@ export function others(i: Input): Row[] {
   if (ok(i.keys)) for (const k of i.keys) if (Number.isInteger(k?.id) && !("last_used" in k)) out.push({ key: `key:${k.id}`, kind: "key", state: "unknown", ev: `${k.title ?? ""}, no last_used field` });
   if (ok(i.secrets)) for (const s of i.secrets) {
     if (!s.used.startsWith("unknown")) continue;
-    const sc = s.scope === "repo" || s.scope === "dependabot" ? s.scope : /^environment .+/.test(s.scope) ? `env:${s.scope.slice(12)}` : null;
-    if (sc) out.push({ key: `secret:${sc}/${s.name}`, kind: "secret", state: "unknown", ev: s.used });
+    const key = secretKey(s);
+    if (key) out.push({ key, kind: "secret", state: "unknown", ev: s.used });
   }
   return out;
 }
@@ -127,8 +127,8 @@ export function candidates(i: Input): Cand[] {
   }
   if (ok(i.secrets)) for (const s of i.secrets) {
     if (s.used !== "unused") continue; // unknown (...) and org scopes are never candidates
-    const sc = s.scope === "repo" || s.scope === "dependabot" ? s.scope : /^environment .+/.test(s.scope) ? `env:${s.scope.slice(12)}` : null;
-    if (sc) add("secret", `${sc}/${s.name}`, `updated ${s.updated ? ymd(s.updated) : "?"}`, "not referenced by the default branch's workflows");
+    const key = secretKey(s);
+    if (key) add("secret", key.slice(7), `updated ${s.updated ? ymd(s.updated) : "?"}`, "not referenced by the default branch's workflows");
   }
   return out;
 }
@@ -168,7 +168,12 @@ const seg = (s: string) => {
   if (parts.some((p) => p === "" || p === "." || p === "..")) throw new Error(`unsafe path segment in ${s}`);
   return parts.join("/");
 };
-/** The `gh` argv that deletes one key (D1 ids; branch names URI-encoded per segment). */
+/** An environment name is ONE path segment: GitHub wants every `/` as %2F (else `a/secrets/B` would address a secret). */
+const envSeg = (s: string) => {
+  if (s === "" || s === "." || s === "..") throw new Error(`unsafe path segment in ${s}`);
+  return encodeURIComponent(s);
+};
+/** The `gh` argv that deletes one key (D1 ids; branch names URI-encoded per segment, environment names whole). */
 export function delArgv(slug: string, key: string): string[] {
   const k = parseKey(key);
   if (!k) throw new Error(`not a key: ${key}`);
@@ -177,11 +182,11 @@ export function delArgv(slug: string, key: string): string[] {
     branch: () => `${r}/git/refs/heads/${seg(k.id)}`,
     cache: () => `${r}/actions/caches/${k.id}`,
     artifact: () => `${r}/actions/artifacts/${k.id}`,
-    env: () => `${r}/environments/${seg(k.id)}`,
+    env: () => `${r}/environments/${envSeg(k.id)}`,
     key: () => `${r}/keys/${k.id}`,
     secret: () => {
       const j = k.id.lastIndexOf("/"), scope = k.id.slice(0, j), name = seg(k.id.slice(j + 1));
-      return scope === "repo" ? `${r}/actions/secrets/${name}` : scope === "dependabot" ? `${r}/dependabot/secrets/${name}` : `${r}/environments/${seg(scope.slice(4))}/secrets/${name}`;
+      return scope === "repo" ? `${r}/actions/secrets/${name}` : scope === "dependabot" ? `${r}/dependabot/secrets/${name}` : `${r}/environments/${envSeg(scope.slice(4))}/secrets/${name}`;
     },
   }[k.kind]();
   return ["api", "-X", "DELETE", path];

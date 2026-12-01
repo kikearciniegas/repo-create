@@ -81,17 +81,23 @@ if (named.length || all.length) {
   };
   console.log(`repo-create: cleanup of ${slug}\n\n| key | result |\n|---|---|`);
   let bad = false;
-  for (const kind of KINDS) {
+  // secrets before environments: deleting an environment deletes its secrets, so a later secret DELETE would fail
+  const ORDER: Kind[] = ["branch", "cache", "artifact", "secret", "env", "key"];
+  const left = ORDER.flatMap((kind) => todo.filter((k) => parseKey(k)!.kind === kind));
+  for (const kind of ORDER) {
     const written: string[] = [];
     let failed = "";
-    for (const key of todo.filter((k) => parseKey(k)!.kind === kind)) {
+    while (left.length && parseKey(left[0])!.kind === kind) {
+      const key = left.shift()!;
       const r = spawnSync("gh", delArgv(slug, key), { encoding: "utf8" });
-      if (r.status !== 0) { failed = `${cell(key)} | FAILED: ${cell((r.stderr || String(r.error ?? "failed")).trim().split("\n")[0])}`; break; }
+      if (r.status !== 0) { failed = `| ${cell(key)} | FAILED: ${cell((r.stderr || String(r.error ?? "failed")).trim().split("\n")[0])} |`; break; }
       written.push(key);
     }
     for (const { key, verdict } of written.length ? readback(written, present(kind)) : []) { console.log(`| ${cell(key)} | ${cell(verdict)} |`); bad ||= verdict !== "gone"; }
-    if (failed) { console.log(`| ${failed} |`); bad = true; break; } // stop at the first failure: later items are not attempted
+    if (failed) { console.log(failed); bad = true; }
+    if (bad) break; // stop at the first failure: nothing later is attempted
   }
+  for (const k of left) console.log(`| ${cell(k)} | not attempted |`);
   process.exit(bad ? 1 : 0);
 }
 
