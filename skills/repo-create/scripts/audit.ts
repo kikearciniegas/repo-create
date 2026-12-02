@@ -13,7 +13,8 @@ import { GITLEAKS as GL, NOREPLY, gates, hookDir, live, reachable } from "./lib/
 import { fleetReport } from "./lib/fleet.ts";
 import { PREFIX, RANDOMISH, shq } from "./lib/names.ts";
 import { ownerReport } from "./lib/owner.ts";
-import { budgetsPath, capsFor, minutesOf, planOf, QUOTA, randomName, usagePath } from "./lib/plans.ts";
+import { prefetchPaths } from "./lib/audit-paths.ts";
+import { capsFor, minutesOf, planOf, QUOTA, randomName } from "./lib/plans.ts";
 
 type Status = "pass" | "fail" | "n.a." | "blocked";
 /** A write a runnable fix makes; apply.ts executes it as argv, never through a shell. A string[] value repeats the field. */
@@ -106,14 +107,7 @@ const isPublic = repoJson?.private === false;
 const owner: string = repoJson?.owner?.login ?? slug.split("/")[0] ?? "";
 const isOrg = repoJson?.owner?.type === "Organization";
 // Only what the checks below read for this visibility and tree.
-if (repoJson) await prefetch([
-  `branches/${defaultBranch}/protection`, ...(CI ? [] : [`rules/branches/${defaultBranch}`]), "actions/secrets?per_page=100",
-  "vulnerability-alerts", "automated-security-fixes", "actions/permissions", "actions/permissions/workflow",
-  ...(isPublic ? ["actions/permissions/fork-pr-contributor-approval", "private-vulnerability-reporting"] : ["actions/permissions/fork-pr-workflows-private-repos"]),
-  "actions/permissions/artifact-and-log-retention", "keys?per_page=100", "hooks?per_page=100", "environments?per_page=100",
-  `collaborators?affiliation=${isOrg ? "outside" : "direct"}&per_page=100`,
-].map((p) => `repos/${slug}/${p}`).concat(isOrg ? `orgs/${owner}` : "user",
-  isPublic ? [] : [usagePath(owner, isOrg), ...(isOrg ? [budgetsPath(owner)] : [])]));
+if (repoJson) await prefetch(prefetchPaths({ slug, defaultBranch, ci: !!CI, isPublic, isOrg, owner }));
 if (slug) {
   protRes = ghGet(`repos/${slug}/branches/${defaultBranch}/protection`);
   if (protRes.ok) protection = protRes.data;

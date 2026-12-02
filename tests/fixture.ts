@@ -266,7 +266,7 @@ export const PUB_GH = {
 // What apply.ts, audit.ts and the fake gh run by name (found by running with this bin alone and reading what broke).
 export const ISOLATED_TOOLS = ["git", "cat", "cp", "rm", "mv"];
 export type SessionOpts = { source?: { name: string; files?: Record<string, string>; refs?: Record<string, Record<string, string>> }; roots?: string[];
-  backups?: string | true; localRepo?: Record<string, string | null> | true; gitleaks?: GitleaksSpec; alias?: Record<string, string> };
+  backups?: string | true; localRepo?: Record<string, string | null> | true; gitleaks?: GitleaksSpec; alias?: Record<string, string>; env?: Record<string, string> };
 /** Per-file harness: each test file passes its own temp root, so two files never delete each other's dir. */
 export function harness(root: string) {
   let n = 0;
@@ -391,7 +391,7 @@ export function harness(root: string) {
     if (opts.alias) writeFileSync(join(ghDir, "alias"), Object.entries(opts.alias).map(([a, t]) => `${a} ${t}\n`).join(""));
     if (opts.source) mk(join(dir, opts.source.name), { "README.md": "x\n", ...opts.source.files }, opts.source.refs);
     if (opts.localRepo) mk(join(dir, "repo"), { ...BASE, ...(opts.localRepo === true ? {} : opts.localRepo) });
-    const penv: Record<string, string> = {};
+    const penv: Record<string, string> = { ...opts.env };
     if (opts.roots) { penv.REPO_CREATE_ROOTS_FILE = join(dir, "roots"); writeFileSync(penv.REPO_CREATE_ROOTS_FILE, opts.roots.map(sub).join("\n")); }
     if (opts.backups) { penv.REPO_CREATE_BACKUPS_DIR = opts.backups === true ? join(dir, "backups") : sub(opts.backups); mkdirSync(penv.REPO_CREATE_BACKUPS_DIR, { recursive: true }); }
     return {
