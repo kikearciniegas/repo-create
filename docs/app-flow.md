@@ -16,7 +16,8 @@
 | Secret inventory | `bun secrets.ts <owner/name>` or `--all` | DONE (plan 3a) |
 | Cleanup | `bun cleanup.ts <owner/name>`, then `--delete` / `--delete-all` | IN PROGRESS (plan 3b) |
 | Archive | `bun archive.ts <owner/name> --step <step>`, then `--confirm` | IN PROGRESS (plan 3b) |
-| `--launch`, `--transfer` | design spec §3 (plan 3c) | OPEN |
+| Launch | `bun launch.ts <owner/name> --name <product>`, then `--step rename`, `remotes`, `flip`, `extras` | IN PROGRESS (plan 3c; rehearsal OPEN) |
+| Transfer | `bun transfer.ts <owner/name> --to <org>`, then `--step transfer`, `verify`, `remotes` | IN PROGRESS (plan 3c; rehearsal OPEN) |
 
 ## Before creating a repo (`--owner`)
 
@@ -161,6 +162,61 @@ Unknown is never a candidate: an unreadable read shows as `FAIL:` or `unknown`. 
 
 Refusal and failure paths: a `--confirm` that is not the slug, an earlier step's collection non-empty or unreadable, an unreadable collection, a webhook with a non-numeric id (that step and later ones refuse), a malformed key: exit 2, nothing written. The first failed write stops the run and the remaining items print `not attempted`; a read-back that is not `gone` is exit 1 (the read-back comes after all writes, so nothing is `not attempted` then). Organization objects are never touched; the secret values live in 1Password.
 
+## Launch (`launch.ts`)
+
+1. The owner runs `launch.ts <owner/name> --name <product>`: the state of every step, read from GitHub, nothing written. The product name is typed on every run; nothing stores it.
+2. `--step rename`, then the same with `--confirm <owner/name>` (the OLD slug). It renames by `PATCH`, reads the repo back by id and prints the next command.
+3. `--step remotes --from <old-name>` on the new slug prints `git remote set-url` commands for clones found under the configured roots, the roots and depth searched, and "other machines: not checked". It writes nothing and touches no checkout. The owner runs the commands.
+4. `--step flip`: the gates run and are printed (private, named as the product, a `SECURITY.md`, a gitleaks scan of a mirror clone of every ref, every finding named by `--rotated <fingerprint>`, refs unchanged). Only with `--confirm <owner/product>` and all gates passing does it `PATCH visibility=public`, then read it back by id. This is a one-way door.
+5. `--step extras --path <repo-path>` lists the public-only settings; with `--confirm` it runs the failing ones through `apply.ts --rows`, then audits again. All four reading `pass` is exit 0.
+
+```mermaid
+sequenceDiagram
+  actor O as Owner
+  participant L as launch.ts
+  participant GH as GitHub
+  O->>L: --step flip (no --confirm)
+  L->>GH: GETs, mirror clone, gitleaks
+  L-->>O: each gate pass or would refuse, findings with fingerprints
+  O->>L: --step flip --rotated fp --confirm slug
+  L->>GH: scan again, ls-remote refs
+  alt a gate fails or refs moved
+    L-->>O: refused, nothing written, exit 2
+  else
+    L->>GH: PATCH visibility=public, GET by id
+    L-->>O: public read back, exit 0 (FAILED or UNVERIFIED, exit 1)
+  end
+```
+
+Refusal and failure paths: a `--confirm` that is not the slug, a slug that is not the repo's current name, a development-style `--name`, a product name already taken, a missing or failing gate, a scan that did not complete (no gitleaks, a timeout, a clone failure), a ref that moved since the scan: exit 2, nothing written. A Ctrl-C (SIGINT) during the mirror clone can leave the private mirror in `$TMPDIR` (`repo-create-launch-*`); delete it by hand. A PATCH that fails is read back by id too (public = success plus the error; not yet with an `HTTP 4xx` = `FAILED`; a 5xx, a timeout or an unreadable read-back = `UNVERIFIED`, re-run the flip listing), and one that exits 0 but does not read back is `FAILED` or `UNVERIFIED`, exit 1. After the flip, a public-only setting still not `pass` is `PUBLIC BUT INCOMPLETE`, exit 1; the repo stays public and the owner fixes it by hand. Not scanned: issues, releases, artifacts, the wiki, LFS objects. Unverified on real GitHub until the T14 rehearsal: that `clone --mirror` brings `refs/pull/*` (U6), the `visibility` field and a 422's text (U5), the old name's redirect (U3), the effect on forks (U9).
+
+## Transfer (`transfer.ts`)
+
+1. The owner runs `transfer.ts <owner/name> --to <org>`: the pre-checks (owner, admin, active org member, name free in the org, no open pull request, no queued or running workflow) and the warnings (forks, the org's Actions budget). Nothing is written, and the exit is 0 even where a check would refuse.
+2. `--step transfer --confirm <owner/name>`: a snapshot of the settings is saved first (mode 0600, outside any git work tree), then the transfer is requested and the repo is read back by id. Printed: the repository id.
+3. Read back as in the org: exit 0. Not yet: exit 3, pending. The owner re-runs `--step verify --id <n>` until it exits 0; it reads once per run and writes nothing.
+4. `--step remotes --id <n>` verifies first, then prints the `git remote set-url` commands (never run). Re-applying what the org changes stays by hand: `audit.ts --repo <org/name>`, `apply.ts --propose`, the approved rows.
+
+```mermaid
+sequenceDiagram
+  actor O as Owner
+  participant T as transfer.ts
+  participant GH as GitHub
+  O->>T: --step transfer --confirm slug
+  T->>GH: GET pre-checks
+  alt a pre-check fails or the snapshot fails
+    T-->>O: refused, nothing written, exit 2
+  else
+    T->>GH: POST transfer, GET by id
+    T-->>O: in the org, exit 0 (or accepted, id n, exit 3)
+  end
+  O->>T: --step verify --id n
+  T->>GH: GET repositories/n, GET old slug
+  T-->>O: verified 0, pending 3, failed or takeover 1
+```
+
+Refusal, pending and failure paths: a `--confirm` that is not the slug, a failing pre-check, an unreadable one, a failed snapshot: exit 2, nothing written. A POST that fails is read back by id too: in the org = success plus GitHub's error (exit 0); not yet and no `HTTP 4xx`, or unreadable = `UNVERIFIED`, exit 1 (run `verify`, do not POST again); not yet and an `HTTP 4xx` = `FAILED`, exit 1. A read-back that cannot be read: `UNVERIFIED`, exit 1. Pending (exit 3) is neither success nor failure. `verify` exits 1 when the id is unreadable, owned by a third party, or when the old slug now answers a different repository (`TAKEOVER`), or cannot be read; `remotes` then prints nothing and exits 2. Unverified on real GitHub until the T14 rehearsal: the 202 and its delay (U1, U2), what survives (U4), membership enough to transfer (U7), the takeover (U8).
+
 ## Existing repo (`/repo-create --audit <path>`)
 
 1. No interview. `--audit` is how the owner asks for this journey, not an `audit.ts` flag.
@@ -246,6 +302,14 @@ flowchart TD
 | `archive.ts`: `--confirm` differs from the slug, an earlier step not empty or unreadable | `refused, nothing written: …`, exit 2 |
 | `archive.ts`: a write fails (DELETE; PUT for `actions`, PATCH for `archive`) | the items already written are read back, the failed one reads `FAILED`, the rest `not attempted`, exit 1 |
 | `archive.ts`: every write ran but the read-back (made after all writes) is not `gone` | that item reads `FAILED` or `UNVERIFIED`, nothing is `not attempted`, exit 1 |
+| `launch.ts`: a `--confirm` that is not the slug, a slug that is not the current name, a development-style or taken `--name`, a failing gate, an incomplete scan, a moved ref | `refused, nothing written: …`, exit 2 |
+| `launch.ts`: a PATCH fails or does not read back | the PATCH is read back by id: renamed = success plus the error; `FAILED: <first stderr line>` (not yet, `HTTP 4xx`) or `UNVERIFIED: …`, exit 1 |
+| `launch.ts --step extras`: a setting still not `pass` after the apply | `PUBLIC BUT INCOMPLETE: …`, exit 1; the repo stays public |
+| `transfer.ts`: a `--confirm` that is not the slug, a failing or unreadable pre-check, a failed snapshot | `refused, nothing written: …`, exit 2 |
+| `transfer.ts`: the POST fails; the read-back is unreadable | the POST is read back by id: `FAILED: …` (not yet, `HTTP 4xx`) or `UNVERIFIED: …`, exit 1 |
+| `transfer.ts`: the POST is accepted but the repo is not yet in the org | `accepted, not complete: id <n>`, exit 3; run `--step verify --id <n>` |
+| `transfer.ts --step verify`: the old slug answers a different repository | `TAKEOVER: …`, exit 1 |
+| `transfer.ts --step remotes`: the transfer is not verified | nothing printed, exit 2 |
 | `scan.ts` on a path that is not a directory | usage, exit 2 |
 | `scan.ts` on an empty folder | every list empty, exit 0 |
 | `starter.ts`: a bad `--slug`, `--license` or `--level`, `--level full` with `--license none`, an existing LICENSE of the other kind, a symlinked target | refused, nothing written, exit 2 |

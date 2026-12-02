@@ -195,7 +195,7 @@ describe("cleanup.ts", () => {
     expect(old.out).toMatch(/\| branch:old \| review \|/);
     expect(old.out).toContain("- branch: 0");
     expect(cleanupRun(["o/r"], { ...EMPTY, branches: [br("young")], branch: { name: "young", commit: commit(5) } }).out).not.toContain("branch:young");
-    expect(cleanupRun(["o/r"], { ...EMPTY, branches: [br("mystery")] }).out).toMatch(/\| branch:mystery \| unknown \|/); // the per-branch read fails
+    expect(cleanupRun(["o/r"], { ...EMPTY, branches: [br("mystery")], branch: { __err: "gh: Internal Server Error (HTTP 500)" } }).out).toMatch(/\| branch:mystery \| unknown \|/); // the per-branch read fails (an HTTP 500, not a 404)
     // a branch with any PR is not PR-less: no review row
     expect(cleanupRun(["o/r"], { ...EMPTY, branches: [br("old")], pulls: [pr(1, "old", "open")], branch: { commit: commit(400) } }).out).not.toContain("branch:old");
     for (const k of ["branch:old", "branch:mystery"]) {

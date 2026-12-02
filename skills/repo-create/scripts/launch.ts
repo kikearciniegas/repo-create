@@ -14,7 +14,7 @@ import { blocker, type Row } from "./lib/apply.ts";
 import { ghGet, run } from "./lib/gh.ts";
 import { checkRotated, scanMirror, type Finding } from "./lib/leaks.ts";
 import { PREFIX, RANDOMISH } from "./lib/names.ts";
-import { apiWrite, readBack, slugGuard } from "./lib/repoid.ts";
+import { afterFailedWrite, apiWrite, readBack, slugGuard } from "./lib/repoid.ts";
 import { remotesReport } from "./lib/clones.ts";
 
 const STEPS = ["rename", "remotes", "flip", "extras"] as const;
@@ -27,7 +27,7 @@ const usage = (code: number): never => {
        bun launch.ts <owner/product> --name <product> --step extras --path <repo-path> [--ref <git-ref>] [--confirm <owner/product>]  # public-only settings via audit -> apply.ts; no --confirm lists them`);
   process.exit(code);
 };
-const refuse = (msg: string): never => { console.error(`refused, nothing written: ${msg}`); process.exit(2); };
+function refuse(msg: string): never { console.error(`refused, nothing written: ${msg}`); process.exit(2); }
 
 const argv = process.argv.slice(2);
 let slug = "", name = "", step = "", from = "", path = "", ref = "", confirm: string | undefined;
@@ -115,7 +115,7 @@ const targetTaken = (): string => {
 
 if (step === "remotes") {
   if (!isNamed) refuse(`${slug} is not named ${name} yet: run --step rename first`);
-  console.log(remotesReport(`${owner}/${from}`, slug));
+  console.log(remotesReport(`${d.owner.login}/${from}`, slug));
   process.exit(0);
 }
 
@@ -133,7 +133,7 @@ if (step === "flip") {
   }
   const sc = mirrorScan(confirm !== undefined);
   const rot = sc.why ? "" : checkRotated(sc.findings, rotated);
-  const refsOk = confirm === undefined ? null : { ok: !sc.why && !sc.moved, why: sc.moved || "the scan did not complete" };
+  const refsOk = confirm === undefined || sc.why ? null : { ok: !sc.moved, why: sc.moved }; // a failed scan is already its own gate
   console.log(`repo-create: launch step flip for ${slug} (private -> public is one-way; nothing is written without --confirm ${slug})\n`);
   console.log(`- private: pass`);
   console.log(`- product-named: ${lead(named)}`);
@@ -147,10 +147,14 @@ if (step === "flip") {
   if (confirm === undefined) { console.log(bad.length ? `\nWould refuse; fix the above, then run with --confirm ${slug}.` : `\nAll gates pass. Run with --confirm ${slug} to flip.`); process.exit(0); }
   if (bad.length) refuse(bad.join("; "));
   const w = apiWrite(["api", "-X", "PATCH", `repos/${slug}`, "-f", "visibility=public"]);
-  const back = readBack(id, (x) => x?.private === false); // also after a failed PATCH: the write may have landed
-  if (!w.ok && back.verdict === "not yet") { console.log(`FAILED: ${w.err}`); process.exit(1); }
-  if (!w.ok && back.verdict === "unknown") { console.log(`UNVERIFIED: the PATCH failed (${w.err}) and the state is unreadable: ${back.ev}`); process.exit(1); }
-  if (back.verdict === "done") { console.log(`${slug} is now public, read back by id.${w.ok ? "" : ` (the PATCH reported: ${w.err})`}\nNext: bun launch.ts ${slug} --name ${name} --step extras`); process.exit(0); }
+  const isPublic = (x: any) => x?.private === false;
+  if (!w.ok) { // read by id anyway: the PATCH may have landed
+    const f = afterFailedWrite(id, isPublic, w.err, `${slug} is now public, read back by id.\nNext: bun launch.ts ${slug} --name ${name} --step extras`,
+      `Read the state with \`bun launch.ts ${slug} --name ${name} --step flip\` before any retry.`);
+    console.log(f.msg); process.exit(f.code);
+  }
+  const back = readBack(id, isPublic);
+  if (back.verdict === "done") { console.log(`${slug} is now public, read back by id.\nNext: bun launch.ts ${slug} --name ${name} --step extras`); process.exit(0); }
   console.log(back.verdict === "unknown" ? `UNVERIFIED: ${back.ev}` : `FAILED: the PATCH exited 0 but ${slug} is not public (${back.ev})`);
   process.exit(1);
 }
@@ -196,8 +200,13 @@ if (step === "rename") {
   }
   const argvW = ["api", "-X", "PATCH", `repos/${slug}`, "-f", `name=${name}`];
   const w = apiWrite(argvW);
-  if (!w.ok) { console.log(`FAILED: ${w.err}`); process.exit(1); }
-  const back = readBack(id, (x) => x?.name === name);
+  const renamedTo = (x: any) => x?.name === name;
+  if (!w.ok) { // read by id anyway: the PATCH may have landed
+    const f = afterFailedWrite(id, renamedTo, w.err, `renamed ${slug} to ${target}, read back by id.\nNext: bun launch.ts ${target} --name ${name} --step remotes --from ${now}`,
+      `Read the state with \`bun launch.ts ${slug} --name ${name}\` before any retry.`);
+    console.log(f.msg); process.exit(f.code);
+  }
+  const back = readBack(id, renamedTo);
   if (back.verdict === "done") {
     console.log(`renamed ${slug} to ${target}, read back by id.\nNext: bun launch.ts ${target} --name ${name} --step remotes --from ${now}`);
     process.exit(0);

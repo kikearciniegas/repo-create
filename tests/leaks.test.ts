@@ -64,6 +64,25 @@ describe("scanMirror", () => {
   });
 });
 
+describe("scanner invocation", () => {
+  test("every GITLEAKS_* variable is stripped, --config is explicit, --ignore-gitleaks-allow is passed", () => {
+    const seen = join(ROOT, "env-seen");
+    process.env.GITLEAKS_CONFIG = "/nonexistent"; process.env.GITLEAKS_ENABLE_RULE = "x";
+    try { scan({ exit: 0, report: [], before: `{ for a in "$@"; do echo "ARG $a"; done; env | grep '^GITLEAKS_'; } > ${seen}` }); }
+    finally { delete process.env.GITLEAKS_CONFIG; delete process.env.GITLEAKS_ENABLE_RULE; }
+    const out = spawnSync("cat", [seen], { encoding: "utf8" }).stdout;
+    expect(out).not.toContain("GITLEAKS_");
+    expect(out).toContain("ARG --ignore-gitleaks-allow");
+    expect(out).toContain("ARG --config");
+  });
+  test("a scanner that outlives the timeout is refused", () => {
+    fakeGitleaks(bin, { exit: 0, report: [], before: "exec sleep 5" });
+    const t0 = Date.now(), r = scanMirror(join(ROOT, "mirror"), 300);
+    expect(r.verdict).toBe("refused");
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+});
+
 describe("checkRotated", () => {
   const fs = [f(1), f(2)].map(x => ({ fp: x.Fingerprint, rule: x.RuleID, file: x.File, line: x.StartLine, commit: x.Commit }));
   const [a, b] = [fs[0].fp, fs[1].fp];
@@ -80,6 +99,30 @@ describe("real gitleaks", () => {
     if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
     return r.stdout.trim();
   };
+  const TOKEN = ["ghp", "R7qL2xW9mZk4TnB8vC3dF6gHj1sA5pYe0uIo"].join("_");
+  // A bare mirror whose only commit carries the line.
+  const leakMirror = (name: string, line: string) => {
+    const work = join(ROOT, `${name}-w`), mirror = join(ROOT, `${name}.git`);
+    mkdirSync(work); git(work, "init"); writeFileSync(join(work, "k.txt"), line);
+    git(work, "add", "k.txt"); git(work, "commit", "-m", "leak");
+    git(work, "init", "--bare", mirror); git(work, "push", mirror, "HEAD:refs/heads/main");
+    return mirror;
+  };
+  test.skipIf(!Bun.which("gitleaks"))("GITLEAKS_CONFIG and GITLEAKS_CONFIG_TOML cannot turn a finding into clean", () => {
+    process.env.PATH = PATH0;
+    const mirror = leakMirror("envcfg", `token = "${TOKEN}"\n`);
+    const allowAll = join(ROOT, "allow-all.toml");
+    const body = "[allowlist]\nregexes = ['''.*''']\n";
+    writeFileSync(allowAll, body);
+    process.env.GITLEAKS_CONFIG = allowAll;
+    process.env.GITLEAKS_CONFIG_TOML = body;
+    try { expect(scanMirror(mirror).verdict).toBe("findings"); }
+    finally { delete process.env.GITLEAKS_CONFIG; delete process.env.GITLEAKS_CONFIG_TOML; }
+  });
+  test.skipIf(!Bun.which("gitleaks"))("a committed gitleaks:allow comment does not hide a secret", () => {
+    process.env.PATH = PATH0;
+    expect(scanMirror(leakMirror("allowc", `token = "${TOKEN}" # gitleaks:allow\n`)).verdict).toBe("findings");
+  });
   test.skipIf(!Bun.which("gitleaks"))("real gitleaks finds a secret reachable only from refs/pull/7/head", () => {
     process.env.PATH = PATH0; // the real binary
     const work = join(ROOT, "work"), mirror = join(ROOT, "real.git");

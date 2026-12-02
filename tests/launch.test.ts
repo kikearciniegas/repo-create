@@ -103,6 +103,27 @@ describe("launch.ts: listing, rename, remotes", () => {
     expect(a.out).toContain("gh: Repository name already exists on this account (HTTP 422)");
   });
 
+  test("8b the PATCH fails: it is read back by id. Renamed anyway: success plus the error (exit 0); not yet and no HTTP 4xx: UNVERIFIED (exit 1); HTTP 4xx: FAILED; unreadable: UNVERIFIED", () => {
+    const go = ["o/r", "--name", "prod", "--step", "rename", "--confirm", "o/r"];
+    const bad = { __wfail: "gh: Bad Gateway (HTTP 502)" };
+    const done = launchRun(go, { repo: { ...REPO, ...bad }, byid: { ...NEW } });
+    expect(done.status).toBe(0);
+    expect(done.out).toContain("read back by id");
+    expect(done.out).toContain("HTTP 502");
+    expect(done.out).not.toContain("FAILED");
+    const later = launchRun(go, { repo: { ...REPO, ...bad } });
+    expect(later.status).toBe(1);
+    expect(later.out).toContain("UNVERIFIED");
+    expect(later.out).toContain("HTTP 502");
+    expect(later.out).not.toContain("FAILED");
+    const refused = launchRun(go, { repo: { ...REPO, __wfail: "gh: Validation Failed (HTTP 422)" } });
+    expect(refused.status).toBe(1);
+    expect(refused.out).toContain("FAILED");
+    const blind = launchRun(go, { repo: { ...REPO, __wfail: "gh: timeout" }, byid: { __err: "gh: Bad Gateway (HTTP 502)" } });
+    expect(blind.status).toBe(1);
+    expect(blind.out).toContain("UNVERIFIED");
+  });
+
   test("9 already renamed: nothing written, exit 0", () => {
     const b = renamed().run(["o/prod", "--name", "prod", "--step", "rename", "--confirm", "o/prod"]);
     expect(b.status).toBe(0);
@@ -338,6 +359,14 @@ describe("launch.ts: flip", () => {
     try { const m = t.run(GO); nothing(m, "mkdtemp"); expect(m.out).toContain("scan setup failed"); } finally { chmodSync(t.dir, 0o755); }
   });
 
+  test("25b a failed scan names its reason once: no second `the scan did not complete` gate beside the clone failure", () => {
+    const c = flipSession({}, { source: undefined }).run(GO);
+    expect(c.status).toBe(2);
+    expect(c.writes).toBe("");
+    expect(c.out).toContain("clone failed");
+    expect(c.out).not.toContain("the scan did not complete");
+  });
+
   test("26 after the PATCH: unreadable read-back is UNVERIFIED; a failed PATCH is re-read (public: success, private: FAILED, unreadable: UNVERIFIED); all exit 1 unless public", () => {
     const un = flipSession({ repo: { ...NEW, __after: PUBLIC }, byid: { __err: "gh: Server Error (HTTP 500)" } }).run(GO);
     expect(lines(un.writes)).toEqual([PATCH]);
@@ -347,10 +376,22 @@ describe("launch.ts: flip", () => {
     expect(landed.status).toBe(0); expect(landed.out).toContain("now public");
     const still = flipSession({ repo: { ...NEW, __wfail: fail }, byid: { ...NEW } }).run(GO);
     expect(still.status).toBe(1); expect(still.out).toContain(`FAILED: ${fail}`);
+    const later = flipSession({ repo: { ...NEW, __wfail: "gh: Bad Gateway (HTTP 502)" }, byid: { ...NEW } }).run(GO); // no 4xx: the PATCH may still land
+    expect(later.status).toBe(1); expect(later.out).toContain("UNVERIFIED"); expect(later.out).toContain("HTTP 502"); expect(later.out).not.toContain("FAILED");
+    expect(later.out).toContain(`bun launch.ts o/prod --name prod --step flip`);
     const unk = flipSession({ repo: { ...NEW, __wfail: fail }, byid: { __err: "gh: Server Error (HTTP 500)" } }).run(GO);
     expect(unk.status).toBe(1); expect(unk.out).toContain("UNVERIFIED");
   });
 
+  test("R5 remotes: the owner typed in another case (O/prod) still finds a clone whose remote is o/r", () => {
+    const s = session(LAUNCH, { repo: { ...NEW } }, { roots: ["@DIR@/code"], alias: { "O/prod": "r" } });
+    writeFileSync(join(s.dir, "gh", "alias.on"), "");
+    const d = join(s.dir, "code", "c"); mkdirSync(d, { recursive: true });
+    git(d, "init", "-q"); git(d, "remote", "add", "origin", "git@github.com:o/r.git");
+    const r = s.run(["O/prod", "--name", "prod", "--step", "remotes", "--from", "r"]);
+    expect(r.status).toBe(0);
+    expect(lines(r.out).filter((l) => l.includes("set-url")).map((l) => l.trim())).toEqual([`git --git-dir=${realpathSync(d)}/.git remote set-url origin git@github.com:O/prod.git`]);
+  });
   test("R4 rename: the owner typed in another case (O/r for o/r): the rename succeeds and reads back, exit 0", () => {
     const s = session(LAUNCH, RENAMING, { alias: { "O/r": "r" } });
     writeFileSync(join(s.dir, "gh", "alias.on"), ""); // the fake answers repos/O/r only through its alias

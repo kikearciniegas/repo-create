@@ -32,6 +32,7 @@ Repo settings live outside the tree, so nothing reviews them unless a rule names
     - the owner's explicit decision.
 - **A secret that ever reached a commit is rotated, not just deleted.** Rewriting history does not un-leak it: forks, clones, caches and PR refs keep it.
 - **Names leak too.** A private repo under development gets a random name unrelated to the product, client or folder (`audit.ts --owner` suggests one). Once it goes public the product name is out anyway, so the repo is renamed to it, and `git remote set-url` runs in every clone.
+- **Executors:** the rename and the switch to public run through `scripts/launch.ts` (SKILL.md "Launch and transfer"); it never runs without the owner's `--confirm`.
 - **Folder prefixes are the owner's private labels, never repo content.**
   - The owner keeps the list in a local config (`~/.config/ci-flow/private-prefixes`), never in a repo.
   - They never appear in a repo's name, README, package names, docs, commit messages or URLs.
@@ -115,7 +116,7 @@ Repo settings live outside the tree, so nothing reviews them unless a rule names
      - re-link integrations;
      - run CI and verify a deploy.
   7. **Delete and re-clone every old clone and worktree.**
-- **Transfers:** after moving a repo between owners:
+- **Transfers:** `scripts/transfer.ts` moves the repo and verifies it by id; exit 3 means pending, not done (SKILL.md "Launch and transfer"). After moving a repo between owners:
   - re-check environments, secrets, branch protection, Dependabot, Actions permissions, webhooks and linked apps (a hosting platform's Git link may need the new owner's app install);
   - `git remote set-url` in every clone (never rely on the old URL's redirect);
   - run `audit.ts`, because the new owner's plan and policies now apply.

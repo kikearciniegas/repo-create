@@ -36,3 +36,13 @@ export const readBack = (id: number, want: (d: any) => boolean): Back => {
   if (!r.ok) return { verdict: "unknown", ev: r.msg };
   return want(r.data) ? { verdict: "done", ev: "" } : { verdict: "not yet", ev: "readable, not as wanted" };
 };
+
+/** After a write that FAILED, read by id once (it may have landed anyway). done = success plus the write's error, exit 0; readable, not
+ *  as wanted, and the error has an HTTP 4xx = GitHub refused: FAILED; otherwise (5xx, a timeout, an unreadable read-back) the outcome is
+ *  not known: UNVERIFIED, exit 1, and `next` says what to run. */
+export const afterFailedWrite = (id: number, want: (d: any) => boolean, err: string, success: string, next: string): { code: number; msg: string } => {
+  const back = readBack(id, want);
+  if (back.verdict === "done") return { code: 0, msg: `${success}\n(the write reported: ${err})` };
+  if (back.verdict === "not yet" && /HTTP 4\d\d/.test(err)) return { code: 1, msg: `FAILED: ${err}` };
+  return { code: 1, msg: `UNVERIFIED: the write failed (${err}) and ${back.verdict === "unknown" ? `the state is unreadable: ${back.ev}` : "the repository does not read as wanted yet, but the write may still land"}. ${next}` };
+};

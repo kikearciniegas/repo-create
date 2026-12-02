@@ -32,7 +32,7 @@ export const findClones = (roots: string[]): { gitDirs: string[]; searched: stri
     try { ents = readdirSync(dir, { withFileTypes: true }); } catch { unreadable.push(dir); return; }
     if (ents.some((e) => e.name === ".git")) {
       const r = git(["-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
-      if (r.status === 0 && r.stdout.trim()) gitDirs.add(r.stdout.trim());
+      if (r.status === 0 && r.stdout.trim()) gitDirs.add(r.stdout.trim()); else unreadable.push(dir);
     }
     if (depth >= DEPTH) return;
     for (const e of ents) if (e.isDirectory() && e.name !== ".git" && e.name !== "node_modules") walk(`${dir}/${e.name}`, depth + 1);
@@ -41,7 +41,7 @@ export const findClones = (roots: string[]): { gitDirs: string[]; searched: stri
   return { gitDirs: [...gitDirs], searched: roots, unreadable };
 };
 
-// The exact old forms, as [prefix, suffix] around the slug; the new URL keeps the form. Case is exact.
+// The old forms, as [prefix, suffix] around the slug; the new URL keeps the form. The slug is matched case-insensitively (GitHub does).
 const FORMS: [string, string][] = [["https://github.com/", ""], ["https://github.com/", ".git"], ["git@github.com:", ""], ["git@github.com:", ".git"], ["ssh://git@github.com/", ".git"]];
 
 /** `git remote set-url` lines for every remote URL / pushurl that is exactly the old slug in one of the five forms. */
@@ -50,13 +50,19 @@ export const remoteCommands = (gitDirs: string[], oldSlug: string, newSlug: stri
   for (const g of gitDirs) {
     const r = git([`--git-dir=${g}`, "config", "--get-regexp", "^remote\\..*\\.(url|pushurl)$"]);
     if (r.status !== 0) continue;
+    const rows: [string, string, string][] = [];
     for (const row of r.stdout.split("\n")) {
       const sp = row.indexOf(" ");
       const m = sp > 0 && /^remote\.(.+)\.(url|pushurl)$/.exec(row.slice(0, sp));
-      if (!m) continue;
-      const url = row.slice(sp + 1);
-      const f = FORMS.find(([p, s]) => url === p + oldSlug + s);
-      if (f) lines.push(`git --git-dir=${shq(g)} remote set-url${m[2] === "pushurl" ? " --push" : ""} ${shq(m[1])} ${f[0] + newSlug + f[1]}`);
+      if (m) rows.push([m[1], m[2], row.slice(sp + 1)]);
+    }
+    for (const [name, kind, url] of rows) {
+      const f = FORMS.find(([p, s]) => url.toLowerCase() === (p + oldSlug + s).toLowerCase());
+      if (!f) continue;
+      // set-url without an old-url argument rewrites the FIRST url; with several of one kind, name the one to change (an ERE).
+      const several = rows.filter((x) => x[0] === name && x[1] === kind).length > 1;
+      const anchor = several ? ` ${shq(`^${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)}` : "";
+      lines.push(`git --git-dir=${shq(g)} remote set-url${kind === "pushurl" ? " --push" : ""} ${shq(name)} ${f[0] + newSlug + f[1]}${anchor}`);
     }
   }
   return { lines };
