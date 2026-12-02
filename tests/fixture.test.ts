@@ -145,7 +145,9 @@ describe("fixture: fakeGitleaks", () => {
     expect(run({ exit: 0, report: "[]", before: "echo ran-before" }).stdout).toBe("ran-before\n");
     // in a session: present on PATH only when asked for, and the host's own gitleaks is never reachable
     const found = (o?: Parameters<typeof session>[2]) => session(PROBE, {}, o).run(["sh", "-c", "command -v gitleaks"]); // resolved through the PATH the run really had
-    expect(found().status).toBe(1);
+    const absent = found(); // `command -v` misses with 1 in bash, 127 in dash (Linux /bin/sh)
+    expect(absent.status).not.toBe(0);
+    expect(absent.out.trim()).toBe("");
     expect(found({ gitleaks: { exit: 0, report: "[]" } }).status).toBe(0);
   });
 });
