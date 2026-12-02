@@ -45,6 +45,13 @@ describe("--all (fleet)", () => {
       expect(r.calls.trim()).toBe("");
     }
   });
+  test("CLI: an empty --repo with --all is a usage error, not a silent fleet run", () => {
+    const r = fleet(pair(), {}, ["--repo", ""]);
+    expect(r.status).toBe(2);
+    expect(r.out).toContain("usage:");
+    expect(r.out).not.toContain("fleet");
+    expect(r.calls.trim()).toBe("");
+  });
   test("CLI: temp clones removed", () => {
     const r = fleet(pair());
     expect(r.calls).toContain("repo clone o/a"); // clones were made...

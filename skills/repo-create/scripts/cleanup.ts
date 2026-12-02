@@ -50,7 +50,7 @@ const get = (label: string, [path, key]: readonly string[]): Src<any> => {
 const inv = inventory(slug, repo.data?.owner?.type === "Organization", defaultBranch);
 const secretFails = inv.section.notes.filter((n) => !n.startsWith("organization secrets") && /FAIL:|blocked by plan/.test(n));
 const input = {
-  slug, defaultBranch, now: new Date(),
+  slug, repoId: repo.data?.id, defaultBranch, now: new Date(),
   branches: get("branches", EP.branch), pulls: get("pull requests", ["pulls?state=all", ""]),
   caches: get("caches", EP.cache), artifacts: get("artifacts", EP.artifact),
   envs: get("environments", EP.env), keys: get("deploy keys", EP.key),

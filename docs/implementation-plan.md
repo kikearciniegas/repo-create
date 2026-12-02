@@ -1,7 +1,7 @@
 # Implementation Plan: repo-create
 
 > [!NOTE]
-> Order of work: design spec §10 ([`docs/superpowers/specs/2026-11-09-repo-create-design.md`](superpowers/specs/2026-11-09-repo-create-design.md)). Plan 1's tasks, gates and measured figures: [`docs/superpowers/plans/2026-11-09-repo-create-split.md`](superpowers/plans/2026-11-09-repo-create-split.md). Plan 2's tasks, owner decisions and gates: [`docs/superpowers/plans/2026-11-10-repo-create-apply.md`](superpowers/plans/2026-11-10-repo-create-apply.md). Plan 3a (fleet and secrets): [`docs/superpowers/plans/2026-11-30-repo-create-fleet-secrets.md`](superpowers/plans/2026-11-30-repo-create-fleet-secrets.md). Plan 3b (cleanup and archive): [`docs/superpowers/plans/2026-11-30-repo-create-cleanup-archive.md`](superpowers/plans/2026-11-30-repo-create-cleanup-archive.md). Plan 3c is not written yet; everything about it below comes from the design spec and is OPEN.
+> Order of work: design spec §10 ([`docs/superpowers/specs/2026-11-09-repo-create-design.md`](superpowers/specs/2026-11-09-repo-create-design.md)). Plan 1's tasks, gates and measured figures: [`docs/superpowers/plans/2026-11-09-repo-create-split.md`](superpowers/plans/2026-11-09-repo-create-split.md). Plan 2's tasks, owner decisions and gates: [`docs/superpowers/plans/2026-11-10-repo-create-apply.md`](superpowers/plans/2026-11-10-repo-create-apply.md). Plan 3a (fleet and secrets): [`docs/superpowers/plans/2026-11-30-repo-create-fleet-secrets.md`](superpowers/plans/2026-11-30-repo-create-fleet-secrets.md). Plan 3b (cleanup and archive): [`docs/superpowers/plans/2026-11-30-repo-create-cleanup-archive.md`](superpowers/plans/2026-11-30-repo-create-cleanup-archive.md). Plan 3c (launch and transfer): [`docs/superpowers/plans/2026-12-01-repo-create-launch-transfer.md`](superpowers/plans/2026-12-01-repo-create-launch-transfer.md).
 >
 > PR numbers and commit shas dated before 2026-11-12 refer to the repository before it was recreated with clean history; they do not resolve in this repository's PR list.
 
@@ -18,7 +18,7 @@ flowchart LR
   W --> P2
   P2r --> P3a["Plan 3a: audit.ts --all, secrets.ts<br/>DONE"]
   P3a --> P3b["Plan 3b: cleanup.ts, archive.ts<br/>DONE"]
-  P3a --> P3c["Plan 3c: --launch, --transfer, council review<br/>OPEN"]
+  P3a --> P3c["Plan 3c: launch.ts, transfer.ts<br/>OPEN"]
 ```
 
 The arrows into plan 2 are the order the design spec gives (§10 steps 3 and 4 after steps 1, 2 and 5); plan 2's gates are in its plan file.
@@ -40,7 +40,7 @@ The arrows into plan 2 are the order the design spec gives (§10 steps 3 and 4 a
 | 2 | Plan 2, T8: rehearsal on a throwaway private repo, then delete it | DONE | the owner in the session; the create, the approval and the delete each confirmed | 2026-11-12, a private repo on the Free personal account, from an empty folder with one `package.json`. Create read back PRIVATE; starter + local setup; first push verified by sha; a fake-secret commit blocked. Proposal 24 rows; owner approved `merge-hygiene`, `actions-policy`, `log-retention`; read-back all pass, matched by direct `gh api` GETs; no stale read-after-write seen. Audit 12 pass / 4 fail → 16 pass / 0 fail, 8 n.a. Repo deleted, GET 404. Findings fixed: the gitleaks detector misread the global hook (PR #10, aa993bc); the global hook skipped renames, so a rename adding a secret passed (claude-config #9, 3b38015). Open: `local-setup.ts` prints Synology Drive exclusions for a path outside Synology Drive |
 | 3a | Plan 3a: `audit.ts --all` (fleet report) and `secrets.ts` (names-only inventory) | DONE | `bun test tests/` green; CI green; owner merges the three stacked PRs; `tests/accept-3a.sh` prints ACCEPTANCE OK | Merged as PR #8 (T0–T2, 862c036), PR #9 (T3, c50cdeb) and PR #10 (T4, docs). Plan: [`docs/superpowers/plans/2026-11-30-repo-create-fleet-secrets.md`](superpowers/plans/2026-11-30-repo-create-fleet-secrets.md) |
 | 3b | Plan 3b: preconditions, `cleanup.ts`, `archive.ts` | DONE | `bash tests/accept-3b.sh` prints ACCEPTANCE OK; three PRs merged by the owner | 2026-12-01: PR #13 (T0–T2, ebf7c22), PR #14 (T3–T4, 6e89a7a) and PR #15 (T4b–T6, final fixes, docs). Plan written 2026-11-30: [`docs/superpowers/plans/2026-11-30-repo-create-cleanup-archive.md`](superpowers/plans/2026-11-30-repo-create-cleanup-archive.md) |
-| 3c | Plan 3c: `--launch`, `--transfer`, council review | OPEN | TBD: plan 3c not written | design spec §3 |
+| 3c | Plan 3c: parked fixes, `launch.ts`, `transfer.ts` | OPEN | `bash tests/accept-3c.sh` prints ACCEPTANCE OK; three PRs merged by the owner; the T14 rehearsal on disposable repos recorded here | Plan written 2026-12-01: [`docs/superpowers/plans/2026-12-01-repo-create-launch-transfer.md`](superpowers/plans/2026-12-01-repo-create-launch-transfer.md). GitHub's transfer, redirect and survival behaviour is UNVERIFIED until the rehearsal |
 
 ## Dependencies
 

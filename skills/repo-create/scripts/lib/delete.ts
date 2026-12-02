@@ -14,7 +14,7 @@ export type Cand = { key: string; kind: Kind; ev: string; reason: string };
 /** A fetched list, or the reason it could not be read: an unreadable source yields no candidate of its kind. */
 export type Src<T> = T[] | { err: string };
 export type Input = {
-  slug: string; defaultBranch: string; now: Date;
+  slug: string; /** the repo's numeric id: a PR is judged by its head repo id, which survives a rename */ repoId: number; defaultBranch: string; now: Date;
   branches: Src<any>; pulls: Src<any>; caches: Src<any>; artifacts: Src<any>; envs: Src<any>; keys: Src<any>;
   secrets: Src<Item>; wf: Files;
   /** last-commit date of a PR-less branch (see `noPr`); absent or unreadable = unknown */
@@ -117,7 +117,7 @@ export function candidates(i: Input): Cand[] {
   const out: Cand[] = [];
   const add = (kind: Kind, id: string | number, ev: string, reason: string) => out.push({ key: `${kind}:${id}`, kind, ev, reason });
   const pulls = ok(i.pulls) ? i.pulls : null;
-  const own = (p: any) => p.head?.repo?.full_name === i.slug; // a fork's PR (or one whose head repo is gone) is no evidence about this repo's branch
+  const own = (p: any) => Number.isFinite(i.repoId) && p.head?.repo?.id === i.repoId; // a fork's PR (or one whose head repo is gone) is no evidence about this repo's branch
 
   if (ok(i.branches) && pulls) for (const b of i.branches) {
     const name = String(b?.name ?? ""), sha = b?.commit?.sha;
