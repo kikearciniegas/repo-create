@@ -409,3 +409,21 @@ A script that passes its tests has never met GitHub (the rule: an interface is n
 - That the fake's key names cover what `launch.ts` and `transfer.ts` end up reading: the builder reports a GET the fake cannot answer.
 - Which defect `SKILL.md:100` carries (C6).
 - No seat reviewed this plan after it was written.
+
+## Execution record (2026-12-02)
+
+Merged: PR #17 (7910a8a), PR #18 (a091f50), PR #19 (ad5f81d). 589 pass / 0 fail; `tests/accept-3c.sh` ACCEPTANCE OK; the verifier is unchanged since cb0dbd1. T14 (rehearsal) is OPEN.
+
+Rulings made during execution (each: what — why — cost if wrong):
+
+- gitleaks runs with `--exit-code 2`; exits {0, 2} are accepted, anything else refuses — gitleaks 8.30.1 exits 1 on its own errors, so 1 cannot also mean "findings" — one exit-code mapping.
+- The SKILL.md:100 wording item was dropped from T1 — the original defect could not be recovered — a possibly vague paragraph stays.
+- T1 and T2 were built in one dispatch — both small parked fixes in PR A — one larger review.
+- The review of task N ran while task N+1 was being built; reviewers read only the diff file and `git show <sha>:path`; fix rounds waited for the running builder — about 30 min saved per task — a fix could conflict with N+1's work.
+- T8: a failed temp-dir `rm` is swallowed and the flip continues — nothing unsafe — a stray temp dir.
+- T9's fix round waited for T10 to commit — a full-suite run during T10's half-written files would mislead — about 10 min.
+- The T5, T6 and T10 fixes were accepted without a separate re-review — each test-backed and red before the fix; the T6 security fixes were verified by mutation (no env strip → 1 fail; no `--ignore-gitleaks-allow` → 2 fail) — an unreviewed small diff.
+- Parked, not fixed: T2 M1/M2, T3 fixture fidelity, T4 M3/M4, T8 symlink case, T9 slug gate/E4, T6 duplicate fingerprints/dangling, T10 S-tests — all fail closed or are test-only — a test gap ships.
+- Three residuals from the final review were applied as an addendum to the same fix wave (0e8197b), verified by mutation instead of a second re-review (no 4xx condition in `afterFailedWrite` → 3 fail; no full_name guard → 1 fail) — an unreviewed diff of about 3 lines plus tests.
+- Parked for T14: the `transfer.ts` pending-hint wording, and `verify` exit 3 not telling "never landed" from "still in progress" (U1/U2) — owner confusion on a pending transfer.
+- CI finding on PR #17: `command -v` misses with 1 in bash and 127 in dash (Linux `/bin/sh`), so the fixture test asserts any non-zero exit with empty output — an OS-only difference no local tier catches.
