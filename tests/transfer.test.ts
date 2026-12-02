@@ -196,6 +196,7 @@ describe("transfer.ts: pre-checks, listing, transfer", () => {
     const r = run(GO, { transfer: { __wfail: "gh: Validation Failed: name already exists on org1 (HTTP 422)" } }, { backups: true });
     expect(r.status).toBe(1);
     expect(r.out).toContain("gh: Validation Failed: name already exists on org1 (HTTP 422)");
+    expect(r.out).toContain("FAILED");
     expect(r.out).not.toMatch(/transferred/i);
   });
 
@@ -218,6 +219,14 @@ describe("transfer.ts: pre-checks, listing, transfer", () => {
     expect(b.status).toBe(1);
     expect(b.out).toContain("UNVERIFIED");
     expect(b.out).toContain("--step verify --id 1");
+  });
+
+  test("17d the POST fails with HTTP 422 and the read-back is unreadable: UNVERIFIED, never FAILED (the write may have landed)", () => {
+    const r = run(GO, { transfer: { __wfail: "gh: Validation Failed (HTTP 422)" }, byid: { __err: "gh: Bad Gateway (HTTP 502)" } }, { backups: true });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("UNVERIFIED");
+    expect(r.out).toContain("HTTP 422");
+    expect(r.out).not.toContain("FAILED");
   });
 
   test("18 a repo already in the org (by its own answer): already transferred, exit 0, nothing written", () => {

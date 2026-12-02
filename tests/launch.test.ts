@@ -376,6 +376,9 @@ describe("launch.ts: flip", () => {
     expect(landed.status).toBe(0); expect(landed.out).toContain("now public");
     const still = flipSession({ repo: { ...NEW, __wfail: fail }, byid: { ...NEW } }).run(GO);
     expect(still.status).toBe(1); expect(still.out).toContain(`FAILED: ${fail}`);
+    const later = flipSession({ repo: { ...NEW, __wfail: "gh: Bad Gateway (HTTP 502)" }, byid: { ...NEW } }).run(GO); // no 4xx: the PATCH may still land
+    expect(later.status).toBe(1); expect(later.out).toContain("UNVERIFIED"); expect(later.out).toContain("HTTP 502"); expect(later.out).not.toContain("FAILED");
+    expect(later.out).toContain(`bun launch.ts o/prod --name prod --step flip`);
     const unk = flipSession({ repo: { ...NEW, __wfail: fail }, byid: { __err: "gh: Server Error (HTTP 500)" } }).run(GO);
     expect(unk.status).toBe(1); expect(unk.out).toContain("UNVERIFIED");
   });

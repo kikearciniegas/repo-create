@@ -147,10 +147,14 @@ if (step === "flip") {
   if (confirm === undefined) { console.log(bad.length ? `\nWould refuse; fix the above, then run with --confirm ${slug}.` : `\nAll gates pass. Run with --confirm ${slug} to flip.`); process.exit(0); }
   if (bad.length) refuse(bad.join("; "));
   const w = apiWrite(["api", "-X", "PATCH", `repos/${slug}`, "-f", "visibility=public"]);
-  const back = readBack(id, (x) => x?.private === false); // also after a failed PATCH: the write may have landed
-  if (!w.ok && back.verdict === "not yet") { console.log(`FAILED: ${w.err}`); process.exit(1); }
-  if (!w.ok && back.verdict === "unknown") { console.log(`UNVERIFIED: the PATCH failed (${w.err}) and the state is unreadable: ${back.ev}`); process.exit(1); }
-  if (back.verdict === "done") { console.log(`${slug} is now public, read back by id.${w.ok ? "" : ` (the PATCH reported: ${w.err})`}\nNext: bun launch.ts ${slug} --name ${name} --step extras`); process.exit(0); }
+  const isPublic = (x: any) => x?.private === false;
+  if (!w.ok) { // read by id anyway: the PATCH may have landed
+    const f = afterFailedWrite(id, isPublic, w.err, `${slug} is now public, read back by id.\nNext: bun launch.ts ${slug} --name ${name} --step extras`,
+      `Read the state with \`bun launch.ts ${slug} --name ${name} --step flip\` before any retry.`);
+    console.log(f.msg); process.exit(f.code);
+  }
+  const back = readBack(id, isPublic);
+  if (back.verdict === "done") { console.log(`${slug} is now public, read back by id.\nNext: bun launch.ts ${slug} --name ${name} --step extras`); process.exit(0); }
   console.log(back.verdict === "unknown" ? `UNVERIFIED: ${back.ev}` : `FAILED: the PATCH exited 0 but ${slug} is not public (${back.ev})`);
   process.exit(1);
 }
